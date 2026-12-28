@@ -1,5 +1,5 @@
 import { db, setFullPlanOutfit, type DayOfWeek, type PlanSlot } from "./db";
-import { generateDeterministicOutfit, type OutfitOccasion } from "./outfit-engine";
+import { generateDeterministicOutfit, type OutfitOccasion, type RecommendationMode } from "./outfit-engine";
 import type { WeatherData } from "./weather";
 
 const week: DayOfWeek[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -24,7 +24,7 @@ const coreIds = (slot: PlanSlot) => [slot.topId, slot.bottomId, slot.onePieceId,
   .filter((id): id is number => id !== undefined);
 const signature = (ids: number[]) => ids.slice().sort((a,b) => a-b).join(",");
 
-export async function curatePlanner(weather: WeatherData | null, selectedDay?: DayOfWeek) {
+export async function curatePlanner(weather: WeatherData | null, selectedDay?: DayOfWeek, mode: RecommendationMode = "everyday") {
   return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
     const inventory = await db.wardrobe_items.toArray();
     const slots = (await db.planned_slots.toArray()).filter(slot => slot.track === "campus");
@@ -40,7 +40,7 @@ export async function curatePlanner(weather: WeatherData | null, selectedDay?: D
       }
       const occasion = (slot?.occasion as OutfitOccasion | undefined) ?? defaultOccasion(day);
       const recommendation = generateDeterministicOutfit({
-        inventory, occasion, weather, previousOutfits: history, avoidRepeatCore: true,
+        inventory, occasion, weather, mode, previousOutfits: history, avoidRepeatCore: true,
         replaceOutfit: selectedDay && slot ? coreIds(slot) : undefined,
       });
       const fit = recommendation.outfit;

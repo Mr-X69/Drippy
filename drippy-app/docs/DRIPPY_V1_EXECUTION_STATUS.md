@@ -1,5 +1,11 @@
 # Drippy V1 execution status
 
+## Outfit recommendation engine V2
+
+Implemented from checkpoint 2420893. Style Lab, Home and Planner use the shared engine and the existing OKLCH palette. Planner now exposes both recommendation modes and retains its existing lock and repetition behavior. Formal and gym validation checks the outfit structure and garment eligibility. Partial recommendations distinguish absent, incompatible and in-laundry footwear.
+
+The engine caches garment evidence and palette evaluations during each run. It ranks complete cores first and tries layers and accessories on up to six finalists. The benchmark, before-and-after timings and verification results are recorded in the QA report.
+
 ## Colour intelligence V2
 
 Started from clean `codex/p0-data-safety` at `6aadc3c`. Verified all 23 existing palette mappings. Added inverse OKLCH conversion, circular hue distance, shared primary and secondary scoring, and editable secondary colours in single, bulk and edit flows. Weekly AI selections now receive calculated scores. No schema or dependency changes. Verification passed (112 Vitest and 16 Chromium cases). Live vision accuracy remains unmeasured.

@@ -39,6 +39,7 @@ test("rotates outfits, regenerates one day, and preserves manual assignments on 
   await expect(page.getByText("Curated 7 days.")).toBeVisible();
   const initial = await slots(page);
   expect(new Set(initial.map(slot => slot.itemIds.join(","))).size).toBe(7);
+  await page.getByLabel("Recommendation mode").selectOption("creative");
   await page.getByRole("button",{name:"Curate Day"}).click();
   await expect(page.getByText("Curated 1 day.")).toBeVisible();
   expect((await slots(page)).filter(s=>s.day!=="Mon")).toEqual(initial.filter(s=>s.day!=="Mon"));

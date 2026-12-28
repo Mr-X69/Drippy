@@ -37,6 +37,7 @@ import {
 } from "@/lib/db";
 import {
   type OutfitOccasion,
+  type RecommendationMode,
 } from "@/lib/outfit-engine";
 import { curatePlanner, defaultOccasion, isPlanLocked, togglePlanLock } from "@/lib/weekly-planner";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
@@ -70,6 +71,8 @@ interface OccasionOption {
 const OCCASION_OPTIONS: OccasionOption[] = [
   { id: "college", label: "College", icon: GraduationCap },
   { id: "casual", label: "Casual", icon: Footprints },
+  { id: "smart_casual", label: "Smart casual", icon: Briefcase },
+  { id: "formal", label: "Formal", icon: Briefcase },
   { id: "work", label: "Work", icon: Briefcase },
   { id: "dinner", label: "Dinner", icon: Utensils },
   { id: "gym", label: "Gym", icon: Dumbbell },
@@ -97,6 +100,7 @@ export default function WeeklyPlannerPage() {
   const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null);
 
   // Auto-Curate state
+  const [mode, setMode] = useState<RecommendationMode>("everyday");
   const [isCurating, setIsCurating] = useState(false);
   const [curateStageText, setCurateStageText] = useState<string>("");
 
@@ -336,7 +340,7 @@ export default function WeeklyPlannerPage() {
     try {
       const weather = liveWeather ?? await getLiveWeather();
       if (weather) setLiveWeather(weather);
-      const result = await curatePlanner(weather, day);
+      const result = await curatePlanner(weather, day, mode);
       setToastMessage([
         result.saved ? "Curated " + result.saved + (result.saved === 1 ? " day." : " days.") : "",
         result.protected ? "Kept locked outfits and rest days." : "",
@@ -566,6 +570,12 @@ export default function WeeklyPlannerPage() {
             <span>{isCurating ? "Curating..." : "Curate Week"}</span>
           </button>
         </div>
+
+        <select aria-label="Recommendation mode" className="mt-2 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs"
+          disabled={isCurating} value={mode} onChange={event => setMode(event.target.value as RecommendationMode)}>
+          <option value="everyday">Everyday</option>
+          <option value="creative">Creative</option>
+        </select>
 
         {/* Minimal Horizontal 7-Day Strip (Mon-Sun) */}
         <div className="grid grid-cols-7 gap-1 sm:gap-1.5 pt-4 select-none">

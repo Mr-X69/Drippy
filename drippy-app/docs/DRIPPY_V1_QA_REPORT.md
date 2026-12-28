@@ -1,5 +1,20 @@
 # Drippy V1 QA report
 
+## Outfit recommendation engine V2
+
+The baseline benchmark passed nine of thirteen cases before ranking changes. It exposed ignored dinner tags, formal outfits accepted with only formal shoes, no layer search for moderate rain, and pattern penalties lost at the bonus floor. The gym partial and conflicting-ID regressions further exercise the production validator.
+
+| Synthetic wardrobe size | Baseline median | Revised median |
+| --- | ---: | ---: |
+| 30 | 3.07 ms | 1.70 ms |
+| 150 | 5.95 ms | 2.90 ms |
+| 600 | 7.22 ms | 2.69 ms |
+| 1,500 | 6.48 ms | 4.07 ms |
+
+Both runs used the same repeatable Creative fixture in cold rain, one warm-up and nine timed recommendations per size in local Vitest. Timings are synthetic observations from this machine. Each run restricted core pools to eight pieces per role. The revised search considers layers and accessories on up to six core finalists and can miss a better combination beyond those limits. Formality, fit and weather decisions depend on recorded garment evidence. Fashion ranking reflects comparative heuristics.
+
+Verification passed with 126 Vitest cases, ESLint, non-incremental TypeScript, the production build, diff whitespace and 18 isolated Chromium cases split equally between desktop and 390 × 844 mobile. The browser tests switched from Everyday to Creative, locked a garment, and checked saved IDs and reload persistence. Planner used Creative for single-day regeneration and preserved existing lock and diversity behavior. Captures are in the ignored test-results folder as creative-outfit.png. Test wardrobes were synthetic and Gemini endpoints were intercepted in the recommendation scenario.
+
 ## Colour intelligence V2
 
 - Passed 112 Vitest tests across 11 files, ESLint, non-incremental TypeScript, production build and Git whitespace checks.

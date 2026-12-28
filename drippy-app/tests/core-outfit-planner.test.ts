@@ -330,7 +330,7 @@ describe("Core Outfit Recommendation Engine & Custom Planner", () => {
       expect(result.success).toBe(true);
       expect(result.outfit).toBeDefined();
       expect(result.outfit?.breakdown.weatherScore).toBe(15); // Neutral weather score
-      expect(result.outfit?.reasoning).toContain("Timeless seasonal balance");
+      expect(result.outfit?.reasoning).toContain("Weather suitability is unverified");
     });
   });
 

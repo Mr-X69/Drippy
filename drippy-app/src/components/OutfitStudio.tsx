@@ -43,7 +43,7 @@ export default function OutfitStudio({ home = false, initialAnchorId = 0 }: {
     <h1 className="font-serif text-3xl">{home ? "Today’s Outfit" : "Style Lab"}</h1>
     <div className="flex flex-wrap gap-2">
       <select className={control} aria-label="Recommendation mode" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="everyday">Everyday</option><option value="creative">Creative</option></select>
-      <select className={control} aria-label="Occasion" value={occasion} onChange={e=>setOccasion(e.target.value as OutfitOccasion)}>{["casual","college","work","formal","dinner","gym","outing"].map(o=><option key={o}>{o}</option>)}</select>
+      <select className={control} aria-label="Occasion" value={occasion} onChange={e=>setOccasion(e.target.value as OutfitOccasion)}>{["casual","college","smart_casual","work","formal","dinner","gym","outing"].map(o=><option key={o} value={o}>{o === "smart_casual" ? "Smart casual" : o}</option>)}</select>
       {!home && <select className={control+" max-w-full"} aria-label="Anchor garment" value={anchor} onChange={e=>{setAnchor(Number(e.target.value));setLocks([]);}}><option value={0}>Any anchor garment</option>{items.filter(i=>i.laundryStatus!=="in_wash").map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select>}
     </div>
     {fit ? <><div className="grid grid-cols-2 gap-3">{fit.pieces.map(({item,role})=><div className="rounded-xl bg-white p-2" key={item.id}>
@@ -53,6 +53,8 @@ export default function OutfitStudio({ home = false, initialAnchorId = 0 }: {
     </div>)}</div><p className="text-sm">{fit.reasoning}</p>{fit.isPartial && <p className="font-medium">Partial outfit · {fit.missingExplanation}</p>}
     <div className="flex flex-wrap gap-2"><button className={control} onClick={()=>{setHistory(h=>[...h.slice(-15),ids]);setMessage("");}}> {home ? "Random Match" : "Try another combination"}</button>
     <button className={control} onClick={()=>act(()=>saveLook({name:fit.pieces.map(p=>p.item.name).join(" + "), itemIds:ids,tags:[mode],occasion,season:[],favorite:false,createdAt:Date.now()}),"Look saved.")}>Save look</button></div></>:<p>{result.error}</p>}
+    {fit && history.some(prior => prior.length === ids.length && prior.every(id => ids.includes(id))) &&
+      <p className="text-sm">No unused compatible combination was found with the current settings.</p>}
     {!!locks.length && <button className={control} onClick={()=>setLocks([])}>Unlock all pieces</button>}
     {home ? <Link className="block underline" href="/planner">Weekly planner · {slots?.filter(s=>s.itemIds.length).length ?? 0} planned slots</Link> :
     <section className="space-y-2"><h2 className="text-xl font-serif">Saved looks</h2>{!looks?.length && <p>Your saved combinations will appear here.</p>}
