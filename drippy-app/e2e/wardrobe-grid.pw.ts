@@ -12,16 +12,22 @@ test("bounds the grid, searches all records and restores focus after modal dismi
       const tx = database.transaction("wardrobe_items","readwrite");
       tx.oncomplete = () => { database.close(); resolve(); };
       tx.onabort = () => reject(tx.error);
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 160; i++) {
         tx.objectStore("wardrobe_items").add({name:"Grid piece " + i, category:i % 2 ? "tops" : "bottoms",
-          tags:[],season:[],createdAt:i,favorite:false,color:"Black",imageUrl:""});
+          tags:[],season:[],createdAt:i,favorite:false,color:"Black",imageUrl:i === 159 ? "data:image/jpeg;base64,broken" : ""});
       }
     };
   }));
   await page.reload();
   const cards = page.getByRole("article");
   await expect(cards).toHaveCount(24);
+  const first = cards.first();
+  await first.scrollIntoViewIfNeeded();
+  await expect(first.locator("img")).toHaveAttribute("src", /^data:image\/svg/);
   await page.getByRole("button",{name:/Show more garments/}).click();
+  await expect(first.locator("img")).toHaveCount(0);
+  await first.scrollIntoViewIfNeeded();
+  await expect(first.locator("img")).toHaveAttribute("src", /^data:image\/svg/);
   await expect(cards).toHaveCount(48);
   await page.getByRole("button",{name:"Toggle search"}).click();
   await page.getByLabel("Search wardrobe").fill("Grid piece 0");

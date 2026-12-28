@@ -1,5 +1,4 @@
-import Image from "next/image";
-import { getNeutralPlaceholder } from "@/lib/placeholders";
+import GarmentImage from "./GarmentImage";
 import { describeColor } from "@/lib/colors";
 import { normalizeCategoryToRole, type RecommendationMode } from "@/lib/outfit-engine";
 import { isWearable } from "@/lib/saved-looks";
@@ -14,8 +13,7 @@ export function lookReasoning(explanation?: string, partial?: string) {
 
 export function GarmentPhoto({item}: {item: WardrobeItem}) {
   return <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-[#eae5db]">
-    <Image unoptimized fill sizes="150px" src={item.imageUrl || getNeutralPlaceholder(item.category,item.color)}
-      alt={item.name} className="object-contain" />
+    <GarmentImage item={item} />
   </div>;
 }
 

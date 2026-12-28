@@ -49,13 +49,17 @@ test("validates suggestions, persists edits, and starts each new form blank", as
   await page.screenshot({path: info.outputPath("intake.png")});
   await page.getByRole("button", { name: "Add to Wardrobe", exact: true }).click();
   await expect.poll(() => garments(page)).toMatchObject([{ name: "Cotton shirt", category: "tops", color: "#FFFFFF", subCategory: "Shirt", imageUrl: expect.stringMatching(/^data:image/) }]);
+  const original = (await garments(page))[0].imageUrl;
   await page.reload();
+  const card = page.getByRole("article").filter({hasText:"Cotton shirt"});
+  await card.scrollIntoViewIfNeeded();
+  await expect(card.locator("img")).toHaveAttribute("src", original);
   await page.getByRole("button", { name: "Edit Cotton shirt" }).click();
   await expect(field).toHaveValue("Cotton shirt");
   await expect(page.getByPlaceholder("e.g. Tailoring / Knitwear")).toHaveValue("Shirt");
   await field.fill("Edited shirt");
   await page.getByRole("button", { name: "Save Changes" }).click();
-  await expect.poll(() => garments(page)).toMatchObject([{name: "Edited shirt"}]);
+  await expect.poll(() => garments(page)).toMatchObject([{name: "Edited shirt", imageUrl: original}]);
   await open(page);
   await expect(field).toHaveValue("");
   await expect(page.getByAltText("Garment Preview")).toHaveCount(0);

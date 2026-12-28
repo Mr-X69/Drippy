@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import Image from "next/image";
+import GarmentImage from "@/components/GarmentImage";
 import {
   Search,
   Plus,
@@ -20,7 +20,7 @@ import {
   safeDeleteWardrobeItem,
   WardrobeItem,
 } from "@/lib/db";
-import { getNeutralPlaceholder } from "@/lib/placeholders";
+import { readWardrobeIndex } from "@/lib/wardrobe-index";
 import { cn } from "@/lib/utils";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -50,13 +50,30 @@ export default function ClosetPage() {
   const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
 
-  // Reactive live query that automatically updates whenever wardrobe_items change in Dexie
-  const liveItems = useLiveQuery(
-    () => db.wardrobe_items.reverse().sortBy("createdAt"),
-    []
-  );
+  const liveItems = useLiveQuery(readWardrobeIndex, []);
+  const scanning = liveItems === undefined;
+  // Show recent pieces while the complete snapshot loads. Never recommend
+  // from a partial inventory or show partial results for a search.
+  const recent = useLiveQuery(async () => {
+    if (!scanning || await db.wardrobe_items.count() <= 64) return [];
+    return db.wardrobe_items.orderBy("createdAt").reverse().limit(6).toArray();
+  }, [scanning]);
+  const preview = scanning && !searchQuery && selectedCategory === "all" && recent?.length ? recent : undefined;
+  const isLoading = scanning && !preview;
 
-  const isLoading = liveItems === undefined;
+  const editRequest = React.useRef(0);
+  async function openEditor(id?: number) {
+    if (!id) return;
+    const request = ++editRequest.current;
+    try {
+      const original = await db.wardrobe_items.get(id);
+      if (request !== editRequest.current) return;
+      if (original) setEditingItem(original);
+      else setToastText("This garment is no longer available.");
+    } catch {
+      if (request === editRequest.current) setToastText("Could not load the garment. Try again.");
+    }
+  }
 
   // Total count of items currently in laundry
   const inLaundryCount = useMemo(() => {
@@ -113,7 +130,7 @@ export default function ClosetPage() {
 
   // Filtered Items (Client-side search & category filtering)
   const filteredItems = useMemo(() => {
-    const items = liveItems ?? [];
+    const items = liveItems ?? preview ?? [];
     return items.filter((item) => {
       // Category / Status filter
       if (selectedCategory === "favorites" && !item.favorite) return false;
@@ -142,7 +159,7 @@ export default function ClosetPage() {
 
       return true;
     });
-  }, [liveItems, selectedCategory, searchQuery]);
+  }, [liveItems, preview, selectedCategory, searchQuery]);
 
   return (
     <div className="flex flex-col min-h-screen text-[#1A1A1A] pb-28">
@@ -267,6 +284,7 @@ export default function ClosetPage() {
 
       {/* Grid Meta Information Bar with Generous Breathing Room */}
       <section className="px-5 pt-3 pb-2 flex items-center justify-between text-xs text-[#8C887B]">
+        {scanning ? <span role="status">Loading wardrobe…</span> : <>
         <span className="font-normal tracking-wide">
           Showing <span className="font-semibold text-[#1A1A1A]">{filteredItems.length}</span>{" "}
           {filteredItems.length === 1 ? "piece" : "pieces"}
@@ -274,6 +292,7 @@ export default function ClosetPage() {
         <span className="text-[10px] tracking-wider text-[#8C887B]">
           {inLaundryCount > 0 ? `${inLaundryCount} in wash` : "All pieces clean"}
         </span>
+        </>}
       </section>
 
       {/* Clean Asymmetric 2-Column Grid (Strict 3:4 Aspect Ratio, Minimalist, No Heavy Borders) */}
@@ -328,7 +347,7 @@ export default function ClosetPage() {
               return (
                 <article
                   key={item.id}
-                  onClick={() => setEditingItem(item)}
+                  onClick={() => openEditor(item.id)}
                   className={cn(
                     "group flex flex-col select-none transition-all duration-300 cursor-pointer",
                     isEvenColumn && "mt-7 sm:mt-8", // Asymmetric vertical stagger
@@ -337,20 +356,7 @@ export default function ClosetPage() {
                 >
                   {/* Strict 3:4 Aspect Ratio Photo Container (No heavy borders, generous curves) */}
                   <div className="relative aspect-[3/4] w-full overflow-hidden rounded-2xl bg-[#F0EDE6] shadow-[0_4px_24px_rgba(0,0,0,0.03)] transition-transform duration-500 group-hover:scale-[1.015]">
-                    <Image
-                      src={
-                        item.imageUrl?.trim()
-                          ? item.imageUrl
-                          : getNeutralPlaceholder(item.category, item.color)
-                      }
-                      alt={item.name}
-                      fill
-                      unoptimized
-                      sizes="(max-width: 448px) 50vw, 220px"
-                      className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    <GarmentImage item={item} grid />
 
                     {/* Subtle top scrim for badge legibility */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/10 opacity-50 pointer-events-none" />
@@ -452,7 +458,7 @@ export default function ClosetPage() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingItem(item);
+                            openEditor(item.id);
                           }}
                           aria-label={`Edit ${item.name}`}
                           className="p-2 rounded-full text-[#615e54] hover:text-[#1A1A1A] hover:bg-[#EFECE6] transition-colors"
