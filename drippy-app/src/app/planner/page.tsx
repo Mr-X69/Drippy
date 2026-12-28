@@ -1,5 +1,6 @@
 "use client";
 
+import ModalSheet from "@/components/ModalSheet";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -649,6 +650,7 @@ export default function WeeklyPlannerPage() {
               <button
                 key={item.day}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedDay(item.day)}
                 className={cn(
                   "flex flex-col items-center justify-between py-2 px-1 rounded-2xl transition-all duration-200 active:scale-95 group",
@@ -1064,8 +1066,8 @@ export default function WeeklyPlannerPage() {
 
       {/* ===================== BOTTOM SELECTION DRAWER ===================== */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 backdrop-blur-xs animate-in fade-in duration-200">
-          <div role="dialog" aria-modal="true" aria-label={"Select " + ROLE_LABELS[activeSlotRole].label} className="w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl p-5 flex flex-col gap-4 max-h-[82vh] overflow-y-auto no-scrollbar animate-in slide-in-from-bottom duration-300 pb-10">
+        <ModalSheet label={"Select " + ROLE_LABELS[activeSlotRole].label} onDismiss={() => setDrawerOpen(false)}>
+          <div className="w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl p-5 flex flex-col gap-4 max-h-[82vh] overflow-y-auto no-scrollbar animate-in slide-in-from-bottom duration-300 pb-10">
             {/* Grab handle */}
             <div
               className="w-10 h-1 bg-[#D8D4CC] rounded-full mx-auto -mt-1 cursor-pointer"
@@ -1175,7 +1177,7 @@ export default function WeeklyPlannerPage() {
               </div>
             )}
           </div>
-        </div>
+        </ModalSheet>
       )}
 
       {/* Confirmation Toast */}

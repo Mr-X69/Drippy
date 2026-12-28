@@ -5,7 +5,12 @@ import { normalizeCategoryToRole, type RecommendationMode } from "@/lib/outfit-e
 import { isWearable } from "@/lib/saved-looks";
 import type { WardrobeItem } from "@/lib/db";
 
-export const lookControl = "rounded-xl border border-[#ded9cf] bg-white px-3 py-2 text-sm text-[#292b24] hover:bg-[#edf0df]";
+export const lookControl = "min-h-10 rounded-xl border border-[#d2ccbf] bg-white px-3 py-2 text-sm text-[#292b24] hover:bg-[#edf0df]";
+
+export function lookReasoning(explanation?: string, partial?: string) {
+  if (!explanation) return "No recommendation explanation was saved.";
+  return partial && explanation.endsWith(partial) ? explanation.slice(0, -partial.length).trimEnd() : explanation;
+}
 
 export function GarmentPhoto({item}: {item: WardrobeItem}) {
   return <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-[#eae5db]">
@@ -36,7 +41,7 @@ export function LookDetails({items, missing = 0, mode, occasion, explanation, we
           <GarmentPhoto item={item} />
           <p className="break-words font-medium">{item.name}</p>
           <p className="text-xs capitalize text-[#625d52]">{item.category.replaceAll("_"," ")}</p>
-          {color && <p className="flex items-center gap-1 text-xs">
+          {color && <p className="flex min-w-0 items-center gap-1 break-words text-xs">
             <span aria-hidden className="size-3 rounded-full border border-stone-300" style={{backgroundColor:color.hex}} />
             {color.name}{describeColor(item.secondaryColor) && " / " + describeColor(item.secondaryColor)?.name}
           </p>}
@@ -46,6 +51,6 @@ export function LookDetails({items, missing = 0, mode, occasion, explanation, we
       })}
     </ul>
     {missing > 0 && <p className="rounded-lg bg-[#ede4d8] p-2 text-sm">{missing} {missing === 1 ? "garment is" : "garments are"} no longer in your wardrobe.</p>}
-    <p className="text-sm text-[#4c493f]">{explanation || "No recommendation explanation was saved."}</p>
+    <p className="text-sm text-[#4c493f]">{lookReasoning(explanation, partial)}</p>
   </div>;
 }

@@ -49,6 +49,10 @@ test("rotates outfits, regenerates one day, and preserves manual assignments on 
   const mon = (await slots(page)).find(slot => slot.day === "Mon")!;
   expect(mon.itemIds).not.toEqual(initial.find(slot => slot.day === "Mon")?.itemIds);
   await page.getByRole("button",{name:/replace top/i}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button",{name:/replace top/i}).click();
   const alternative = mon.topId === 1 ? 2 : 1;
   await page.getByRole("dialog",{name:"Select Top"}).getByRole("button",{name:"Planner garment "+alternative,exact:true}).click();
   await expect.poll(async() => (await slots(page)).find(s=>s.day==="Mon")).toMatchObject({

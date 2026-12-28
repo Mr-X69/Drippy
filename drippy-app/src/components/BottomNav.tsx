@@ -82,6 +82,7 @@ export default function BottomNav({ currentTab, onTabChange }: BottomNavProps) {
               <li key={item.id} className="flex-1 text-center">
                 <Link
                   href={item.href}
+                  aria-current={isActive ? "page" : undefined}
                   onClick={() => handleTabClick(item.id)}
                   className={cn(
                     "flex flex-col items-center justify-center py-1 transition-all duration-200 select-none group active:scale-95",

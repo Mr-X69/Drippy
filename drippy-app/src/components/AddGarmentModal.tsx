@@ -1,5 +1,6 @@
 "use client";
 
+import ModalSheet from "./ModalSheet";
 import React, { useCallback, useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import {
@@ -685,7 +686,7 @@ export default function AddGarmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+    <ModalSheet label="Add garments" onDismiss={handleModalClose}>
       {/* Backdrop overlay dismiss */}
       <div className="absolute inset-0" onClick={handleModalClose} />
 
@@ -1576,6 +1577,6 @@ export default function AddGarmentModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalSheet>
   );
 }

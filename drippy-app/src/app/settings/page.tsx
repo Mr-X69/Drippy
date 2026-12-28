@@ -288,35 +288,13 @@ export default function SettingsPage() {
             </div>
             <div>
               <h2 className="text-xs font-bold tracking-tight text-[#1A1A1A]">
-                AI & Neural Pipelines
+                Garment suggestions
               </h2>
-              <span className="text-[10px] text-[#8C887B]">
-                Garment tagging & virtual drapery
-              </span>
             </div>
           </div>
-
-          <div className="flex flex-col gap-2.5 text-xs">
-            <div className="flex items-center justify-between py-1">
-              <div>
-                <p className="font-semibold text-[#1A1A1A]">Gemini Vision Flash</p>
-                <p className="text-[10px] text-[#8C887B]">Auto-intake & color palette mapping</p>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#EBF2EC] text-[#2D3A2F] text-[10px] font-bold">
-                gemini-3.8-flash
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between py-1 border-t border-[#EAE7E1]/50">
-              <div>
-                <p className="font-semibold text-[#1A1A1A]">Hugging Face VTON</p>
-                <p className="text-[10px] text-[#8C887B]">Gradio Client • Neural Virtual Try-On</p>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#F0EDE6] text-[#1A1A1A] text-[10px] font-medium">
-                IDM-VTON Lane
-              </span>
-            </div>
-          </div>
+          <p className="text-sm text-[#4c493f]">
+            AI auto-fill sends your selected photo to Gemini. You can also enter garment details manually.
+          </p>
         </section>
 
         {/* Section: Weather & Location Preferences */}
@@ -398,6 +376,7 @@ export default function SettingsPage() {
               <div className="relative flex-1">
                 <input
                   type="text"
+                  aria-label="Configure manual city"
                   value={cityQuery}
                   onChange={(e) => setCityQuery(e.target.value)}
                   placeholder="e.g. Kolhapur, Pune, Mumbai, London"
@@ -479,7 +458,7 @@ export default function SettingsPage() {
                 Offline Storage
               </h2>
               <span className="text-[10px] text-[#8C887B]">
-                Dexie.js IndexedDB local persistence
+                Your wardrobe is stored in this browser.
               </span>
             </div>
           </div>
@@ -489,11 +468,11 @@ export default function SettingsPage() {
               <div>
                 <p className="font-semibold text-[#1A1A1A]">Local Database</p>
                 <p className="text-[10px] text-[#8C887B]">
-                  Encrypted browser storage • 100% private
+                  Export a backup before clearing browser data.
                 </p>
               </div>
               <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                Active & Synced
+                Local only
               </span>
             </div>
 

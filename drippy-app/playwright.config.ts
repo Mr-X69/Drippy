@@ -17,7 +17,8 @@ export default defineConfig({
   },
   use: { baseURL, trace: "retain-on-failure" },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1280, height: 900 } } },
+    { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
+    { name: "compact", use: { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true } },
     { name: "mobile", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
   ],
 });

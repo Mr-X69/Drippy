@@ -8,7 +8,6 @@ import {
   Heart,
   X,
   Layers,
-  Check,
   Waves,
   Edit3,
   Trash2,
@@ -23,10 +22,12 @@ import {
 } from "@/lib/db";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 import { cn } from "@/lib/utils";
-import AddGarmentModal from "@/components/AddGarmentModal";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import HomeOutfits from "@/components/HomeOutfits";
-import EditGarmentModal from "@/components/EditGarmentModal";
+const AddGarmentModal = dynamic(() => import("@/components/AddGarmentModal"));
+const EditGarmentModal = dynamic(() => import("@/components/EditGarmentModal"));
+const batchSize = 24;
 
 const CATEGORIES: { label: string; value: string }[] = [
   { label: "All", value: "all" },
@@ -41,6 +42,7 @@ const CATEGORIES: { label: string; value: string }[] = [
 ];
 
 export default function ClosetPage() {
+  const [visibleCount, setVisibleCount] = useState(batchSize);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
@@ -87,6 +89,7 @@ export default function ClosetPage() {
       await toggleFavoriteItem(id);
     } catch (err) {
       console.error("Failed to toggle favorite:", err);
+      setToastText("Could not update favorite. Try again.");
     }
   };
 
@@ -104,6 +107,7 @@ export default function ClosetPage() {
       setTimeout(() => setToastText(null), 2500);
     } catch (err) {
       console.error("Failed to toggle laundry status:", err);
+      setToastText("Could not update laundry. Try again.");
     }
   };
 
@@ -156,7 +160,11 @@ export default function ClosetPage() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setIsSearchOpen(!isSearchOpen)}
+              aria-expanded={isSearchOpen}
+              onClick={() => {
+                setIsSearchOpen(!isSearchOpen);
+                if (!isSearchOpen) document.getElementById("my-wardrobe")?.scrollIntoView();
+              }}
               className={cn(
                 "p-2 rounded-full transition-all duration-200",
                 isSearchOpen
@@ -185,9 +193,10 @@ export default function ClosetPage() {
             <div className="relative">
               <input
                 type="text"
+                aria-label="Search wardrobe"
                 placeholder="Search garments, brands, tones..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setVisibleCount(batchSize); }}
                 autoFocus
                 className="w-full bg-[#F0EDE6] rounded-xl px-9 py-2 text-xs text-[#1A1A1A] placeholder-[#8C887B] focus:outline-none focus:ring-1 focus:ring-[#2D3A2F]"
               />
@@ -197,7 +206,8 @@ export default function ClosetPage() {
               />
               {searchQuery && (
                 <button
-                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  onClick={() => { setSearchQuery(""); setVisibleCount(batchSize); }}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8C887B] hover:text-[#1A1A1A]"
                 >
                   <X size={14} />
@@ -221,7 +231,8 @@ export default function ClosetPage() {
             return (
               <button
                 key={cat.value}
-                onClick={() => setSelectedCategory(cat.value)}
+                aria-pressed={isActive}
+                onClick={() => { setSelectedCategory(cat.value); setVisibleCount(batchSize); }}
                 className={cn(
                   "whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all duration-200 select-none active:scale-95 flex items-center gap-1.5",
                   isActive
@@ -310,7 +321,7 @@ export default function ClosetPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-x-4 gap-y-9 items-start">
-            {filteredItems.map((item, index) => {
+            {filteredItems.slice(0,visibleCount).map((item, index) => {
               const isEvenColumn = index % 2 === 1;
               const isInWash = item.laundryStatus === "in_wash";
 
@@ -337,7 +348,8 @@ export default function ClosetPage() {
                       unoptimized
                       sizes="(max-width: 448px) 50vw, 220px"
                       className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-                      priority={index < 4}
+                      loading="lazy"
+                      decoding="async"
                     />
 
                     {/* Subtle top scrim for badge legibility */}
@@ -353,7 +365,7 @@ export default function ClosetPage() {
                       type="button"
                       onClick={(e) => handleToggleFavorite(e, item.id)}
                       className={cn(
-                        "absolute top-2.5 right-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md shadow-2xs active:scale-90",
+                        "absolute top-2.5 right-2.5 w-9 h-9 rounded-full flex items-center justify-center transition-all duration-200 backdrop-blur-md shadow-2xs active:scale-90",
                         item.favorite
                           ? "bg-[#F9F8F6] text-[#C46D52]"
                           : "bg-[#F9F8F6]/80 text-[#8C887B] hover:text-[#1A1A1A]"
@@ -411,7 +423,7 @@ export default function ClosetPage() {
                     </div>
 
                     {/* Feature: Minimal "In Laundry" Toggle Button & Edit / Delete Actions */}
-                    <div className="mt-2.5 flex items-center justify-between gap-1">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
                       <button
                         type="button"
                         onClick={(e) => handleToggleLaundry(e, item.id)}
@@ -434,8 +446,8 @@ export default function ClosetPage() {
                         <span>{isInWash ? "In Laundry" : "Clean"}</span>
                       </button>
 
-                      <div className="flex items-center gap-0.5">
-                        <Link href={`/style?item=${item.id}`} onClick={e=>e.stopPropagation()} className="text-xs underline">Style this item</Link>
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <Link href={`/style?item=${item.id}`} onClick={e=>e.stopPropagation()} className="text-xs underline">Style item</Link>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -443,7 +455,7 @@ export default function ClosetPage() {
                             setEditingItem(item);
                           }}
                           aria-label={`Edit ${item.name}`}
-                          className="p-1 rounded-full text-[#8C887B] hover:text-[#1A1A1A] hover:bg-[#EFECE6] transition-colors"
+                          className="p-2 rounded-full text-[#615e54] hover:text-[#1A1A1A] hover:bg-[#EFECE6] transition-colors"
                           title="Edit garment"
                         >
                           <Edit3 size={13} />
@@ -453,7 +465,7 @@ export default function ClosetPage() {
                           type="button"
                           onClick={(e) => handlePromptDelete(e, item)}
                           aria-label={`Delete ${item.name}`}
-                          className="p-1 rounded-full text-[#8C887B] hover:text-[#9A4C3D] hover:bg-[#FDF2F0] transition-colors"
+                          className="p-2 rounded-full text-[#615e54] hover:text-[#9A4C3D] hover:bg-[#FDF2F0] transition-colors"
                           title="Delete garment"
                         >
                           <Trash2 size={13} />
@@ -466,33 +478,26 @@ export default function ClosetPage() {
             })}
           </div>
         )}
+        {filteredItems.length > visibleCount && (
+          <button type="button" className="mt-6 w-full rounded-full bg-[#2D3A2F] px-4 py-3 text-sm font-medium text-white"
+            onClick={() => setVisibleCount(count => count + batchSize)}>
+            Show more garments ({filteredItems.length - visibleCount} left)
+          </button>
+        )}
       </main>
 
-      {/* Prominent Floating Action Button (FAB) fixed above BottomNav */}
-      <button
-        onClick={() => setIsAddModalOpen(true)}
-        aria-label="Add new garment to wardrobe"
-        className="fixed bottom-24 right-5 sm:right-[calc(50%-14rem+1.25rem)] z-40 w-13 h-13 rounded-full bg-[#2D3A2F] text-[#F9F8F6] shadow-[0_6px_22px_rgba(45,58,47,0.38)] flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 hover:bg-[#222c24] border border-white/20 group"
-      >
-        <Plus
-          size={24}
-          strokeWidth={2.4}
-          className="group-hover:rotate-90 transition-transform duration-300"
-        />
-      </button>
-
       {/* Editorial Add Garment Slide-Up Bottom Sheet Modal */}
-      <AddGarmentModal
+      {isAddModalOpen && <AddGarmentModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         onGarmentAdded={() => {
           setToastText("Piece cataloged to your collection!");
           setTimeout(() => setToastText(null), 3000);
         }}
-      />
+      />}
 
       {/* Editorial Edit Garment Slide-Up Bottom Sheet Modal */}
-      <EditGarmentModal
+      {editingItem && <EditGarmentModal
         item={editingItem}
         isOpen={Boolean(editingItem)}
         onClose={() => setEditingItem(null)}
@@ -504,12 +509,11 @@ export default function ClosetPage() {
           setToastText("Piece removed from wardrobe.");
           setTimeout(() => setToastText(null), 3000);
         }}
-      />
+      />}
 
       {/* Confirmation Toast */}
       {toastText && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-[#1A1A1A] text-[#F9F8F6] px-4 py-2 rounded-full text-xs font-medium tracking-wide flex items-center gap-2 shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <Check size={14} className="text-emerald-400" strokeWidth={3} />
+        <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-[#1A1A1A] text-[#F9F8F6] px-4 py-2 rounded-full text-xs font-medium tracking-wide flex items-center gap-2 shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-200">
           <span>{toastText}</span>
         </div>
       )}

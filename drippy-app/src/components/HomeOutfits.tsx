@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { saveLook, type WardrobeItem } from "@/lib/db";
 import { forecastOnDate, getPlannerForecast, localCalendarDate, subscribeWeatherLocation, type DailyForecast } from "@/lib/weather";
 import { generateDeterministicOutfit, type CuratedOutfit, type RecommendationMode } from "@/lib/outfit-engine";
 import { dailyStorageKey, readDailySelection, restoreDailySelection, type DailySelection } from "@/lib/daily-look";
 import { isWearable, savedLookDraft } from "@/lib/saved-looks";
-import { GarmentPhoto, LookDetails, lookControl } from "./LookDetails";
+import { GarmentPhoto, LookDetails, lookControl, lookReasoning } from "./LookDetails";
 
 const modeKey = "drippy_home_mode";
 const same = (a: number[], b: number[]) => a.length === b.length && a.every(id => b.includes(id));
@@ -116,11 +116,11 @@ function DailyLooks({date,mode,items,weather}: {
             Lock {item.name}</label>}
         </LookDetails> : <>
           {fit.isPartial && <p className="text-sm font-semibold">Partial outfit · {fit.missingExplanation}</p>}
-          <p className="text-sm text-[#4f493d]">{fit.reasoning}</p>
+          <p className="text-sm text-[#4f493d]">{lookReasoning(fit.reasoning, fit.missingExplanation)}</p>
         </>}
         <div className="flex flex-wrap gap-2">
           <button className={lookControl} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide outfit details" : "Open outfit"}</button>
-          <button className={lookControl} onClick={refresh}>Refresh outfit</button>
+          <button className="rounded-xl bg-[#dce9b6] px-3 py-2 text-sm font-medium text-[#27341f]" onClick={refresh}>Refresh outfit</button>
           <button className={lookControl} disabled={saving} onClick={() => void save(fit)}>Save look</button>
         </div>
       </> : <p className="text-sm">{items.length ? result.error : "Add garments to get your first outfit."}</p>}
@@ -131,15 +131,15 @@ function DailyLooks({date,mode,items,weather}: {
         occasion={currentRandom.occasion} explanation={currentRandom.reasoning} partial={currentRandom.missingExplanation} />}
       {!currentRandom && <p className="text-sm">{random ? "Some garments are no longer available." : "Explore another combination from your wardrobe."}</p>}
       <div className="flex flex-wrap gap-2">
-        <button className={lookControl} disabled={!fit} onClick={match}>{random ? "Regenerate match" : "Find a match"}</button>
+        <button className="rounded-full bg-[#2D3A2F] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-60" disabled={!fit} onClick={match}>{random ? "Regenerate match" : "Find a match"}</button>
         {currentRandom && <button className={lookControl} disabled={saving} onClick={() => void save(currentRandom)}>Save match</button>}
       </div>
     </section>
-    <p role="status" className="text-sm">{storageError ? "This device could not remember the daily look. " : ""}{message}</p>
+    <p role="status" className="text-sm empty:hidden">{storageError ? "This device could not remember the daily look. " : ""}{message}</p>
   </>;
 }
 
-export default function HomeOutfits({items}: {items?:WardrobeItem[]}) {
+function HomeOutfits({items}: {items?:WardrobeItem[]}) {
   const [clock,setClock] = useState<Date>();
   const [weather,setWeather] = useState<DailyForecast | null>();
   const [mode,setMode] = useState<RecommendationMode>("everyday");
@@ -190,3 +190,5 @@ export default function HomeOutfits({items}: {items?:WardrobeItem[]}) {
       <p className="text-sm">Loading wardrobe…</p>}
   </section>;
 }
+
+export default memo(HomeOutfits);

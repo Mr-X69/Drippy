@@ -1,5 +1,6 @@
 "use client";
 
+import ModalSheet from "./ModalSheet";
 import React, { useState, useRef } from "react";
 import Image from "next/image";
 import {
@@ -206,7 +207,7 @@ function EditGarmentSheet({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+    <ModalSheet label="Edit garment" onDismiss={onClose}>
       <div className="absolute inset-0" onClick={onClose} />
 
       <div className="relative w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in slide-in-from-bottom duration-300">
@@ -574,6 +575,6 @@ function EditGarmentSheet({
           </button>
         </div>
       </div>
-    </div>
+    </ModalSheet>
   );
 }
