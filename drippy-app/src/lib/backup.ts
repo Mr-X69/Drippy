@@ -37,6 +37,20 @@ function record(value: unknown): value is Record<string,unknown> {
 }
 const strings = (v:unknown) => Array.isArray(v) && v.every(s=>typeof s==="string");
 const positiveId = (v:unknown):v is number => typeof v==="number" && Number.isSafeInteger(v) && v>0;
+function optionalFields(
+  label: string, row: Record<string, unknown>, fields: string[],
+  valid: (value: unknown) => boolean, expected: string,
+) {
+  for (const field of fields) {
+    if (row[field] !== undefined && !valid(row[field])) {
+      throw new Error(label + " — " + field + " must be " + expected + ".");
+    }
+  }
+}
+const text = (value: unknown) => typeof value === "string";
+const flag = (value: unknown) => typeof value === "boolean";
+const timestamp = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
 export function parseBackup(value:unknown): Backup {
   if(!record(value)||value.version!==1) throw new Error("Unsupported backup version.");
   const garments = new Map<number, Record<string, unknown>>();
@@ -48,20 +62,40 @@ export function parseBackup(value:unknown): Backup {
     for(const row of rows){
       if(!record(row)||!positiveId(row.id)||keys.has(row.id)) throw new Error("Invalid or duplicate ID in "+key);
       keys.add(row.id);
+      const label = (key === "wardrobe" ? "Garment" : key === "outfits" ? "Saved look" : "Planner slot") + " #" + row.id;
+      optionalFields(label, row, ["occasion"], text, "text");
       if(key==="wardrobe"){
-        if(typeof row.name!=="string"||typeof row.imageUrl!=="string"||typeof row.category!=="string"||typeof row.color!=="string"||!strings(row.tags)||!strings(row.season)||typeof row.favorite!=="boolean"||!Number.isFinite(row.createdAt)) throw new Error("Invalid garment in backup.");
-        if (row.subCategory !== undefined && typeof row.subCategory !== "string") throw new Error("Invalid garment subcategory.");
+        for (const field of ["name", "imageUrl", "category", "color"]) {
+          if (!text(row[field])) throw new Error(label + " — " + field + " must be text.");
+        }
+        if (!String(row.category).trim()) throw new Error(label + " needs a category.");
+        if (!strings(row.tags) || !strings(row.season)) throw new Error(label + " needs text lists for tags and season.");
+        if (!flag(row.favorite) || !timestamp(row.createdAt)) throw new Error(label + " has an invalid favorite flag or creation time.");
+        optionalFields(label, row, ["subCategory", "secondaryColor", "pattern", "style", "formality", "brand"], text, "text");
+        optionalFields(label, row, ["occasions"], strings, "a list of text labels");
+        optionalFields(label, row, ["isSample", "inLaundry"], flag, "true or false");
+        optionalFields(label, row, ["updatedAt"], timestamp, "a valid timestamp");
+        if (row.laundryStatus !== undefined && row.laundryStatus !== "clean" && row.laundryStatus !== "in_wash") {
+          throw new Error(label + " has an invalid laundry status.");
+        }
         garments.set(row.id, row);
       } else {
         if(!Array.isArray(row.itemIds)||row.itemIds.some(id=>!garments.has(id))||new Set(row.itemIds).size!==row.itemIds.length)throw new Error("Broken garment reference in backup.");
-        if(key==="outfits" && (typeof row.name!=="string"||!strings(row.tags)||!strings(row.season)||typeof row.favorite!=="boolean"||!Number.isFinite(row.createdAt)))throw new Error("Invalid saved look.");
+        if(key==="outfits" && (typeof row.name!=="string"||!strings(row.tags)||!strings(row.season)||typeof row.favorite!=="boolean"||!timestamp(row.createdAt)))throw new Error("Invalid saved look.");
+        if (key === "outfits") optionalFields(label, row, ["lastWorn"], timestamp, "a valid timestamp");
         if(key==="outfits" && (
           (row.description !== undefined && typeof row.description !== "string") ||
           (row.weatherSummary !== undefined && typeof row.weatherSummary !== "string") ||
           (row.removedItemCount !== undefined && (!Number.isSafeInteger(row.removedItemCount) || Number(row.removedItemCount) < 0))
         )) throw new Error("Invalid saved look details.");
         if(key==="slots"){
-          if(!["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].includes(String(row.day))||typeof row.track!=="string"||!Number.isFinite(row.updatedAt))throw new Error("Invalid planner slot.");
+          if (typeof row.day !== "string" || !["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].includes(row.day) ||
+              typeof row.track !== "string" || !row.track.trim() || !timestamp(row.updatedAt)) {
+            throw new Error(label + " has an invalid day, track or update time.");
+          }
+          optionalFields(label, row, ["isRestDay", "isLocked"], flag, "true or false");
+          optionalFields(label, row, ["reasoning"], text, "text");
+          optionalFields(label, row, ["harmonyScore"], Number.isFinite, "a finite number");
           const slotKey=JSON.stringify([row.day,row.track]);if(slots.has(slotKey))throw new Error("Duplicate planner slot.");slots.add(slotKey);
           const roles = Object.entries(planGarmentRoles).filter(([key]) => row[key] !== undefined);
           const roleIds = roles.map(([key]) => row[key]);
@@ -78,7 +112,8 @@ export function parseBackup(value:unknown): Backup {
     }
   }
   const loc=value.location;
-  if(loc!==null && (!record(loc)||typeof loc.name!=="string"||!["manual","geolocation"].includes(String(loc.type))||typeof loc.latitude!=="number"||!Number.isFinite(loc.latitude)||Math.abs(loc.latitude)>90||typeof loc.longitude!=="number"||!Number.isFinite(loc.longitude)||Math.abs(loc.longitude)>180))throw new Error("Invalid location in backup.");
+  if(loc!==null && (!record(loc)||typeof loc.name!=="string"||(loc.type !== "manual" && loc.type !== "geolocation")||typeof loc.latitude!=="number"||!Number.isFinite(loc.latitude)||Math.abs(loc.latitude)>90||typeof loc.longitude!=="number"||!Number.isFinite(loc.longitude)||Math.abs(loc.longitude)>180))throw new Error("Invalid location in backup.");
+  if (record(loc)) optionalFields("Location", loc, ["country", "admin1"], text, "text");
   return value as unknown as Backup;
 }
 export async function restoreBackup(value:unknown){

@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareGarmentPhoto } from "@/lib/garment-photo";
 import ModalSheet from "./ModalSheet";
 import React, { useState, useRef } from "react";
 import Image from "next/image";
@@ -16,7 +17,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import {
-  db,
+  editWardrobeItem,
   GarmentCategory,
   LaundryStatus,
   WardrobeItem,
@@ -113,23 +114,28 @@ function EditGarmentSheet({
   const [imageUrl, setImageUrl] = useState(item.imageUrl || "");
   const [isUrlInputOpen, setIsUrlInputOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [readingPhoto, setReadingPhoto] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const selection = useRef(0);
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const result = event.target?.result as string;
-        if (result) {
-          setImageUrl(result);
-        }
-      };
-      reader.readAsDataURL(file);
+    e.currentTarget.value = "";
+    if (!file) return;
+    const generation = ++selection.current;
+    setReadingPhoto(true);
+    setSaveError("");
+    try {
+      const photo = await prepareGarmentPhoto(file);
+      if (generation === selection.current) setImageUrl(photo);
+    } catch (error) {
+      if (generation === selection.current) setSaveError(error instanceof Error ? error.message : "Could not load photo.");
+    } finally {
+      if (generation === selection.current) setReadingPhoto(false);
     }
   };
 
@@ -141,13 +147,13 @@ function EditGarmentSheet({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !item.id) return;
+    if (readingPhoto || !name.trim() || !item.id) return;
 
     setSaveError("");
     setIsSubmitting(true);
     try {
       const finalImage =
-        imageUrl.trim() || getNeutralPlaceholder(category, selectedColor.hex);
+        imageUrl === item.imageUrl ? item.imageUrl : imageUrl.trim() || getNeutralPlaceholder(category, selectedColor.hex);
 
       const updatedFields: Partial<WardrobeItem> = {
         ...details,
@@ -167,13 +173,13 @@ function EditGarmentSheet({
         updatedAt: Date.now(),
       };
 
-      const updated = await db.wardrobe_items.update(item.id, updatedFields);
-      if (!updated) throw new Error("Garment no longer exists");
-
-      const fullUpdated: WardrobeItem = {
-        ...item,
-        ...updatedFields,
-      };
+      const fullUpdated = await editWardrobeItem(item.id, updatedFields, conflicts =>
+        window.confirm(
+          "This category no longer fits these Planner roles. Saving will remove this garment from the listed roles only. Other pieces and Rest Days stay in place.\n\n" +
+          conflicts.join("\n") + "\n\nSave changes and remove these assignments? Cancel keeps all records unchanged."
+        )
+      );
+      if (!fullUpdated) return;
 
       if (onGarmentUpdated) {
         onGarmentUpdated(fullUpdated);
@@ -301,6 +307,8 @@ function EditGarmentSheet({
                     type="button"
                     onClick={() => {
                       if (urlDraft.trim()) {
+                        selection.current++;
+                        setReadingPhoto(false);
                         setImageUrl(urlDraft.trim());
                         setUrlDraft("");
                         setIsUrlInputOpen(false);
@@ -562,7 +570,7 @@ function EditGarmentSheet({
           <button
             type="submit"
             form="edit-garment-form"
-            disabled={isSubmitting || !name.trim()}
+            disabled={readingPhoto || isSubmitting || !name.trim()}
             className={cn(
               "w-full py-3.5 rounded-full text-xs font-semibold tracking-wider uppercase transition-all shadow-md active:scale-98 flex items-center justify-center gap-2",
               !name.trim() || isSubmitting

@@ -660,6 +660,44 @@ export async function setPlanSlot(
 
 export const planGarmentRoles = { topId: "top", bottomId: "bottom", footwearId: "footwear", onePieceId: "one_piece", outerwearId: "outerwear", accessoryId: "accessory" } as const;
 
+type RoleKey = keyof typeof planGarmentRoles;
+const roleKeys = Object.keys(planGarmentRoles) as RoleKey[];
+
+// Confirmation must be synchronous so the same read/write transaction
+// protects the inspected assignments through the last write.
+export function editWardrobeItem(
+  id: number,
+  changes: Partial<Omit<WardrobeItem, "id">>,
+  confirmRemoval: (conflicts: string[]) => boolean,
+) {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
+    const original = await db.wardrobe_items.get(id);
+    if (!original) throw new Error("Garment no longer exists");
+    const updated = { ...original, ...changes, id };
+    const role = normalizeCategoryToRole(updated.category, updated.subCategory);
+    const repairs: PlanSlot[] = [];
+    const conflicts: string[] = [];
+    for (const slot of await db.planned_slots.toArray()) {
+      const incompatible = roleKeys.filter(key => slot[key] === id && planGarmentRoles[key] !== role);
+      if (!incompatible.length) continue;
+
+      const next = { ...slot, updatedAt: Date.now(), reasoning: undefined, harmonyScore: undefined };
+      for (const key of incompatible) delete next[key];
+      next.itemIds = slot.itemIds.filter(value => value !== id || roleKeys.some(key => next[key] === id));
+      const labels = incompatible.map(key => planGarmentRoles[key].replace("_", " ")).join(", ");
+      const lock = slot.isLocked === false ? "unlocked" : "locked";
+      const result = next.itemIds.length ? lock : slot.isRestDay || slot.occasion === "rest"
+        ? "empty, still resting" : "empty, eligible for automatic planning";
+      conflicts.push(slot.day + " " + slot.track + " — " + labels + " (" + lock + " → " + result + ")");
+      repairs.push(next);
+    }
+    if (conflicts.length && confirmRemoval(conflicts) !== true) return null;
+    await db.wardrobe_items.put(updated);
+    for (const slot of repairs) await db.planned_slots.put(slot);
+    return updated;
+  });
+}
+
 async function checkGarments(ids: number[], roles?: Partial<Record<keyof typeof planGarmentRoles, number>>, requireClean = false) {
   if (new Set(ids).size !== ids.length) throw new Error("Choose a different garment for each role.");
   const garments = await db.wardrobe_items.bulkGet(ids);

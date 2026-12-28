@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Drippy
 
-## Getting Started
+Drippy recommends outfits from the clothes saved in your browser. Home manages your wardrobe and daily look. Style Lab includes Saved Looks. Planner schedules outfits, and Settings manages backups and location.
 
-First, run the development server:
+## Run locally
 
-```bash
+Use Node.js 24 and npm, the versions used for local verification. From the repository root run
+
+```sh
+cd drippy-app
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [localhost on port 3000](http://localhost:3000). For a production build, stop the development server and run `npm run build` followed by `npm start`. Keep the same browser profile, protocol, hostname and port to see the same local wardrobe.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Use a modern browser with IndexedDB, localStorage, native dialogs and image decoding enabled. Automated checks run in Chromium at desktop and mobile viewport sizes. Physical Android, iOS and other browser engines need separate verification. Geolocation requires browser permission and a secure context such as HTTPS or localhost.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Optional services and privacy
 
-## Learn More
+Core manual entry, local outfit scoring and scheduling do not need API keys. Create an untracked `drippy-app/.env.local` only for integrations you use. Restart the server after changes. Keep credentials server-side and never use a public environment variable for a secret.
 
-To learn more about Next.js, take a look at the following resources:
+- **Gemini** supports garment photo suggestions. Set `GEMINI_API_KEY`. The server also accepts `GOOGLE_API_KEY` or `GOOGLE_GENAI_API_KEY`. Optionally select a compatible model with `GEMINI_MODEL`. Provider quotas and charges may apply.
+- **Open-Meteo** provides city search and weather without an API key. A configured manual city takes precedence over browser geolocation. Search and forecast requests share the city query or coordinates with the provider. Planning works without a forecast.
+- **Hugging Face** is optional for the separate virtual try-on API route. It supports `VTON_SPACE_ID` and `HF_TOKEN` or `HUGGINGFACE_TOKEN`. It is not required for local outfit generation.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Selecting or dropping a photo in Add Garment automatically requests AI analysis, including for bulk imports. The browser sends the processed image to the app server, which forwards it to Gemini when configured. Review suggestions before saving. For local-only entry, enter details manually without a photo in Add. Edit can attach a local photo without AI analysis. Remote image URLs depend on the external host.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Local file uploads in Add and Edit must be decodable images of at most 20 MiB each. They are saved as JPEGs with a maximum long edge of 1200 pixels. Keep originals separately if you need full resolution.
 
-## Deploy on Vercel
+## Storage and recovery
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Garments, looks and Planner slots live in IndexedDB. Location and preferences use browser storage. There is no account sync. Clearing site data, deleting a browser profile, storage eviction or ending private browsing can remove local records. Already loaded screens can perform local operations without connectivity. Loading or reloading the app requires access to the server. AI and weather require a network connection.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. In Settings, download a backup before clearing storage, changing devices or replacing a wardrobe. Protect the JSON file as private data. It can contain photos and location information.
+2. Preview the file in Settings and check the counts. The version 1 format includes garments, saved looks, Planner slots and location. It does not include every display preference or embed remote photos referenced by URL.
+3. Download the current wardrobe first. Confirm replacement only when ready. Restore replaces the three database tables in one transaction and applies location separately. Verify the location after reload.
+4. A rejected preview leaves the current data unchanged. Keep the original file. If an older export reports a Planner role mismatch and you still have the original wardrobe, correct the affected assignment there and export again. If storage is full, free unrelated space and retry without clearing Drippy data.
+
+Changing a garment category may invalidate a scheduled role. Drippy lists affected assignments before saving. Cancel to keep everything unchanged. Confirm to remove just the incompatible references. Remaining locked pieces stay locked. An empty slot can be curated again unless it is a Rest Day.
+
+## Verification
+
+Run from `drippy-app`. Install Chromium for Playwright once with `npx playwright install chromium`.
+
+```sh
+npm test
+npm run lint
+npx tsc --noEmit --incremental false
+npm run build
+npx playwright test
+```
+
+Playwright starts a separate local production server on port 3117 by default. Set `DRIPPY_TEST_PORT` to use another free port. Tests use isolated browser contexts and synthetic data. Never use personal backups as fixtures.

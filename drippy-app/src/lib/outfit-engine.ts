@@ -74,12 +74,14 @@ export interface OutfitRecommendationResult {
   missingReason?: "absent" | "in_laundry" | "incompatible";
 }
 
-/**
- * Normalizes user-entered category strings to canonical GarmentRole
- */
+// Ignore malformed optional evidence from older local records.
+const textField = (value: unknown) => typeof value === "string" ? value : "";
+const textList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter(entry => typeof entry === "string") : [];
+
 export function normalizeCategoryToRole(category: string, subCategory?: string): GarmentRole | "unknown" {
-  const cat = (category || "").toLowerCase().trim();
-  const sub = (subCategory || "").toLowerCase().trim();
+  const cat = textField(category).toLowerCase().trim();
+  const sub = textField(subCategory).toLowerCase().trim();
 
   const explicit: Record<string, GarmentRole> = {
     tops: "top", top: "top", bottoms: "bottom", bottom: "bottom", shoes: "footwear",
@@ -132,11 +134,11 @@ export function getGarmentFormality(item: WardrobeItem): FormalityLevel {
 }
 
 function inferFormality(item: WardrobeItem): FormalityLevel | undefined {
-  const tags = (item.tags || []).map((t) => t.toLowerCase());
-  const sub = (item.subCategory || "").toLowerCase();
-  const name = (item.name || "").toLowerCase();
+  const tags = textList(item.tags).map((t) => t.toLowerCase());
+  const sub = textField(item.subCategory).toLowerCase();
+  const name = textField(item.name).toLowerCase();
 
-  const explicit = item.formality?.toLowerCase().trim().replace(/[ -]/g, "_");
+  const explicit = textField(item.formality).toLowerCase().trim().replace(/[ -]/g, "_");
   if (explicit === "activewear" || explicit === "casual" || explicit === "smart_casual" || explicit === "formal") return explicit;
 
   const isActive =
@@ -261,7 +263,7 @@ export function evaluateWeatherSuitability(
 
 function weatherFeatures(item: WardrobeItem) {
   const role = normalizeCategoryToRole(item.category,item.subCategory);
-  const text = [item.name,item.subCategory,...item.tags].join(" ").toLowerCase();
+  const text = [textField(item.name),textField(item.subCategory),...textList(item.tags)].join(" ").toLowerCase();
   return {
     outerwear: role === "outerwear",
     shorts: /\bshorts\b/.test(text),
@@ -517,13 +519,13 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   const paletteCache = new Map<string, ReturnType<typeof scorePalette>>();
   const cache = new Map([...pools.values()].flat().map(p => [p.id, garmentColors(p)]));
   const features = new Map([...pools.values()].flat().map(item => {
-    const text = [item.name, item.subCategory, item.style, ...item.tags].join(" ").toLowerCase();
+    const text = [textField(item.name), textField(item.subCategory), textField(item.style), ...textList(item.tags)].join(" ").toLowerCase();
     return [item.id, {
       relaxed: /oversized|boxy|wide.leg|relaxed/.test(text),
       slim: /slim|fitted|tapered/.test(text),
-      pattern: item.pattern?.trim().toLowerCase(),
+      pattern: textField(item.pattern).trim().toLowerCase(),
       weather: weatherFeatures(item),
-      occasionMatch: item.occasions?.some(label => {
+      occasionMatch: textList(item.occasions).some(label => {
         const match = label.trim().toLowerCase();
         return match === occasion.replace("_"," ") || match === occasion ||
           (occasion === "college" && ["college casual","lab day"].includes(match)) ||

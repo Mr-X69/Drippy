@@ -638,7 +638,7 @@ export default function SettingsPage() {
 
           <div className="pt-2 border-t border-[#EAE7E1]/50 flex items-center justify-between text-[10px] text-[#8C887B]">
             <span>Version 1.0.0 Editorial</span>
-            <span>Local Offline-First</span>
+            <span>Stored locally · Internet needed to reload</span>
           </div>
         </section>
       </main>

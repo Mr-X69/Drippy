@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareGarmentPhoto } from "@/lib/garment-photo";
 import ModalSheet from "./ModalSheet";
 import React, { useCallback, useState, useRef, useEffect } from "react";
 import Image from "next/image";
@@ -163,55 +164,6 @@ export function resolveColorFromAi(colorRaw?: unknown): PracticalColor {
   return matched ?? (CLOTHING_COLORS.find((c) => c.name === "Olive") ?? CLOTHING_COLORS[0]);
 }
 
-// Client-side image compression & format normalization to prevent large payload errors
-function readAndCompressFile(file: File, maxDim = 1200, quality = 0.85): Promise<string> {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const rawDataUrl = e.target?.result as string;
-      if (!rawDataUrl) {
-        resolve("");
-        return;
-      }
-
-      if (typeof window === "undefined" || !file.type.startsWith("image/")) {
-        resolve(rawDataUrl);
-        return;
-      }
-
-      const img = new window.Image();
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
-        }
-
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(rawDataUrl);
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
-      };
-      img.onerror = () => resolve(rawDataUrl);
-      img.src = rawDataUrl;
-    };
-    reader.onerror = () => resolve("");
-    reader.readAsDataURL(file);
-  });
-}
-
 export default function AddGarmentModal({
   isOpen,
   onClose,
@@ -240,6 +192,7 @@ export default function AddGarmentModal({
   const [imageUrl, setImageUrl] = useState<string>("");
   const [isUrlInputOpen, setIsUrlInputOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [readingPhoto, setReadingPhoto] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -279,6 +232,7 @@ export default function AddGarmentModal({
     bulkDirty.current.clear();
     dirty.current.clear();
     setDetails({});
+    setReadingPhoto(false);
     setSaveError("");
     setName("");
     setCategory("tops");
@@ -337,6 +291,7 @@ export default function AddGarmentModal({
 
   const cancelAnalysis = () => {
     selection.current++;
+    setReadingPhoto(false);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort("USER_CANCELLED");
       abortControllerRef.current = null;
@@ -447,50 +402,57 @@ export default function AddGarmentModal({
     );
   };
 
-  // Handle Single Image Conversion to Base64 via readAndCompressFile & Trigger Auto-Tag
-  const handleSingleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.currentTarget.value = "";
-    if (file) {
-      const generation = ++selection.current;
-      abortControllerRef.current?.abort();
-      const base64String = await readAndCompressFile(file);
+  const selectPhoto = async (file: File) => {
+    const generation = ++selection.current;
+    abortControllerRef.current?.abort();
+    setReadingPhoto(true);
+    setSaveError("");
+    setAiSuccessMessage(null);
+    setAiErrorMessage(null);
+    try {
+      const photo = await prepareGarmentPhoto(file);
       if (generation !== selection.current) return;
-      if (base64String) {
-        setImageUrl(base64String);
-        autoTagWithGemini(base64String);
-      }
+      setImageUrl(photo);
+      void autoTagWithGemini(photo);
+    } catch (error) {
+      if (generation === selection.current) setSaveError(error instanceof Error ? error.message : "Could not load photo.");
+    } finally {
+      if (generation === selection.current) setReadingPhoto(false);
     }
   };
 
-  // Handle Drag & Drop on 3:4 dropzone with automatic compression
-  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+  const handleSingleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.currentTarget.value = "";
+    if (file) void selectPhoto(file);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith("image/")) {
-      const generation = ++selection.current;
-      abortControllerRef.current?.abort();
-      const base64String = await readAndCompressFile(file);
-      if (generation !== selection.current) return;
-      if (base64String) {
-        setImageUrl(base64String);
-        autoTagWithGemini(base64String);
-      }
-    }
+    if (file) void selectPhoto(file);
   };
 
   // Handle Bulk Image Uploads with automatic compression & parallel Gemini autotagging
   const handleBulkFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    const files = Array.from(e.target.files ?? []);
+    setSaveError("");
+    if (files.length === 0) return;
 
     const generation = session.current;
     const newItems: QueuedBulkWardrobeItem[] = [];
 
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      const base64 = await readAndCompressFile(file);
+      let base64: string;
+      try {
+        base64 = await prepareGarmentPhoto(file);
+      } catch (error) {
+        if (generation !== session.current) return;
+        setSaveError(file.name + " skipped. " + (error instanceof Error ? error.message : "Invalid photo."));
+        continue;
+      }
       if (generation !== session.current) return;
       if (base64) {
         const cleanName = file.name
@@ -559,7 +521,7 @@ export default function AddGarmentModal({
   // Submit Single Garment
   const handleSingleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || readingPhoto) return;
 
     setSaveError("");
     setIsSubmitting(true);
@@ -879,7 +841,7 @@ export default function AddGarmentModal({
                         imageUrl ? "text-white/80" : "text-[#8C887B]"
                       )}
                     >
-                      Gemini 3.8 Flash
+                      Gemini Vision
                     </span>
 
                     <button
@@ -1008,6 +970,7 @@ export default function AddGarmentModal({
                       onClick={() => {
                         if (urlDraft.trim()) {
                           selection.current++;
+                          setReadingPhoto(false);
                           abortControllerRef.current?.abort();
                           setImageUrl(urlDraft.trim());
                           setIsUrlInputOpen(false);
@@ -1525,7 +1488,7 @@ export default function AddGarmentModal({
             <button
               type="submit"
               form="single-garment-form"
-              disabled={isSubmitting || !name.trim()}
+              disabled={readingPhoto || isSubmitting || !name.trim()}
               className={cn(
                 "w-full py-3.5 rounded-full text-xs font-semibold tracking-wider uppercase transition-all shadow-md active:scale-98 flex items-center justify-center gap-2",
                 !name.trim() || isSubmitting
