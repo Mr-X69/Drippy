@@ -1,5 +1,11 @@
 # Drippy V1 execution status
 
+## Home dashboard and Saved Looks
+
+Implemented from checkpoint d6af4e7. Home reuses the wardrobe's live query and shows a daily outfit, the day's available forecast, an explicit regeneration action and individual garment locks. A device-local date and recommendation mode key keep the selected wardrobe IDs stable across reloads. Random Match draws from a bounded shortlist of compatible alternate cores, with session history to limit repeats.
+
+Saved Looks has a direct library view, an outfit detail view, transactional Planner reuse, and editing through Style Lab. Existing saved records remain in Dexie. Optional metadata stores a weather snapshot and tracks pieces subsequently deleted from a look. No IndexedDB schema version changed.
+
 ## Per-day Planner weather
 
 Implemented from checkpoint d01b609. Planner displays the Monday–Sunday calendar week in the forecast location's time zone. Each date uses its own daily forecast, with compatibility-only ranking whenever weather is unavailable. Manual cities take precedence over browser geolocation. Settings labels its existing preview as current conditions.

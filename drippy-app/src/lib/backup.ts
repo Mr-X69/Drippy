@@ -32,6 +32,11 @@ export function parseBackup(value:unknown): Backup {
       } else {
         if(!Array.isArray(row.itemIds)||row.itemIds.some(id=>!garments.has(id))||new Set(row.itemIds).size!==row.itemIds.length)throw new Error("Broken garment reference in backup.");
         if(key==="outfits" && (typeof row.name!=="string"||!strings(row.tags)||!strings(row.season)||typeof row.favorite!=="boolean"||!Number.isFinite(row.createdAt)))throw new Error("Invalid saved look.");
+        if(key==="outfits" && (
+          (row.description !== undefined && typeof row.description !== "string") ||
+          (row.weatherSummary !== undefined && typeof row.weatherSummary !== "string") ||
+          (row.removedItemCount !== undefined && (!Number.isSafeInteger(row.removedItemCount) || Number(row.removedItemCount) < 0))
+        )) throw new Error("Invalid saved look details.");
         if(key==="slots"){
           if(!["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].includes(String(row.day))||typeof row.track!=="string"||!Number.isFinite(row.updatedAt))throw new Error("Invalid planner slot.");
           const slotKey=JSON.stringify([row.day,row.track]);if(slots.has(slotKey))throw new Error("Duplicate planner slot.");slots.add(slotKey);

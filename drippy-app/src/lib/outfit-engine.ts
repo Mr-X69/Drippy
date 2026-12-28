@@ -435,6 +435,7 @@ type OutfitOptions = {
   previousOutfits?: number[][];
   avoidRepeatCore?: boolean;
   replaceOutfit?: number[];
+  sample?: number; // Optional [0, 1) draw from comparable, highly ranked cores.
 };
 
 export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecommendationResult {
@@ -534,6 +535,7 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   }));
   let best: CuratedOutfit | undefined;
   let highest = -Infinity;
+  const choices: { key:string; rank:number; outfit:CuratedOutfit }[] = [];
   const finalists: {base: WardrobeItem[]; shoe?: WardrobeItem; rank: number}[] = [];
   const consider = (base: WardrobeItem[], shoe: WardrobeItem | undefined, layer?: WardrobeItem, accent?: WardrobeItem) => {
     const outer = locked.has("outerwear") ? pool("outerwear")[0] : layer;
@@ -575,12 +577,14 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
         if (finalists.length > 6) finalists.pop();
       }
     }
-    if (rank <= highest) return rank;
+    const coreKey = options.sample === undefined ? "" : signature([...base,...(shoe ? [shoe] : [])].map(p => p.id!));
+    const existing = choices.find(choice => choice.key === coreKey);
+    const keepChoice = options.sample !== undefined && (existing ? rank > existing.rank : choices.length < 6 || rank > choices[choices.length-1].rank);
+    if (rank <= highest && !keepChoice) return rank;
     const pieces = items.map(item => ({role:roleOf(item) as GarmentRole,item}));
     const onePiece = base.length === 1 ? base[0] : undefined;
-    highest = rank;
     const outerwear = pieces.find(p => p.role === "outerwear")?.item;
-    best = {
+    const candidate: CuratedOutfit = {
       pieces, top: onePiece ? undefined : base[0], bottom: onePiece ? undefined : base[1],
       onePiece, footwear: shoe, outerwear, accessory: pieces.find(p => p.role === "accessory")?.item,
       occasion, structure: onePiece ? "one_piece" : !shoe ? "partial_top_bottom" : outerwear ? "layered" : "standard",
@@ -590,6 +594,16 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
       isPartial: !shoe, missingCategory: !shoe ? "footwear" : undefined,
       missingReason: !shoe ? missingReason : undefined, missingExplanation: !shoe ? missingExplanation : undefined,
     };
+    if (rank > highest) {
+      highest = rank;
+      best = candidate;
+    }
+    if (keepChoice) {
+      if (existing) choices.splice(choices.indexOf(existing),1);
+      choices.push({key:coreKey,rank,outfit:candidate});
+      choices.sort((a,b) => b.rank-a.rank);
+      if (choices.length > 6) choices.pop();
+    }
     return rank;
   };
   const bases = [
@@ -624,7 +638,10 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
       }
     }
   }
-  const outfit = best as CuratedOutfit | undefined;
+  const comparable = choices.filter(choice => choice.rank >= highest - 6);
+  const sample = options.sample ?? 0;
+  const index = Math.min(comparable.length-1,Math.max(0,Math.floor(sample * comparable.length)));
+  const outfit = comparable[index]?.outfit ?? (best as CuratedOutfit | undefined);
   if (!outfit) return fail("NO_VALID_COMBINATIONS", "No compatible outfit satisfies the selected constraints.");
   const validation = validateOutfitAgainstInventory(outfit, inventory, occasion);
   if (!validation.isValid) return fail("NO_VALID_COMBINATIONS", validation.error ?? "Invalid outfit.");

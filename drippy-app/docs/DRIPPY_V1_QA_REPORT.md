@@ -1,5 +1,13 @@
 # Drippy V1 QA report
 
+## Home dashboard and Saved Looks
+
+Verification passed with 135 Vitest cases, ESLint, non-incremental TypeScript, the production build, Git whitespace checks and 24 Chromium cases split between desktop and 390 × 844 mobile.
+
+Synthetic browser coverage checks real garment identities and photos, date-based reload persistence, refresh and locking, the shared daily forecast, Random Match, wardrobe navigation and laundry. Saved Looks coverage exercises saving, reloading, opening details, reusing exact IDs in Planner, editing via Style Lab, displaying unavailable items and deleting a look. Fake IndexedDB tests additionally verify that reuse refuses unavailable pieces and asks the caller to confirm before replacing an occupied slot.
+
+The dedicated library fetches only the opened outfit's garment records. Home shares one wardrobe read with My Wardrobe and restores stored IDs through the recommendation validator. Browser captures are named home-outfits.png and saved-look.png. Existing backups retain optional saved-look details. Daily selection and lock preferences remain local to the device and Random Match history resets on reload.
+
 ## Per-day Planner weather
 
 Verification passed with 132 Vitest cases, ESLint, non-incremental TypeScript, the production build, diff whitespace and 20 Chromium cases split equally between desktop and mobile.

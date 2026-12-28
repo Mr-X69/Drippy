@@ -18,7 +18,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     id: "closet",
-    label: "Closet",
+    label: "Home",
     href: "/",
     icon: Shirt,
   },

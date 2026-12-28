@@ -26,7 +26,7 @@ test("switches recommendation modes, locks a garment, and saves real inventory I
   await expect(page.getByRole("img",{name:"Black shirt"})).toBeVisible();
   await page.getByLabel("Recommendation mode").selectOption("creative");
   await expect(page.getByRole("img",{name:"Cobalt shirt"})).toBeVisible();
-  const trousers = page.getByRole("img",{name:"Rust trousers"}).locator("..");
+  const trousers = page.getByRole("img",{name:"Rust trousers"}).locator("xpath=ancestor::li");
   await trousers.getByRole("checkbox",{name:"Lock"}).check();
   await expect(page.getByRole("img",{name:"Rust trousers"})).toBeVisible();
   await page.screenshot({path:info.outputPath("creative-outfit.png"),fullPage:true});

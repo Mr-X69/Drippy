@@ -25,7 +25,7 @@ import { getNeutralPlaceholder } from "@/lib/placeholders";
 import { cn } from "@/lib/utils";
 import AddGarmentModal from "@/components/AddGarmentModal";
 import Link from "next/link";
-import OutfitStudio from "@/components/OutfitStudio";
+import HomeOutfits from "@/components/HomeOutfits";
 import EditGarmentModal from "@/components/EditGarmentModal";
 
 const CATEGORIES: { label: string; value: string }[] = [
@@ -75,6 +75,7 @@ export default function ClosetPage() {
       setTimeout(() => setToastText(null), 3000);
     } catch (err) {
       console.error("Failed to delete garment:", err);
+      setToastText("Could not delete the garment. Try again.");
     }
   };
 
@@ -146,7 +147,7 @@ export default function ClosetPage() {
         <div className="flex items-center justify-between">
           <div>
             <span className="text-[9px] font-semibold tracking-[0.26em] text-[#8C887B] uppercase block">
-              Editorial Closet
+              Wardrobe dashboard
             </span>
             <h1 className="text-xl font-bold tracking-tight text-[#1A1A1A] mt-0.5">
               Drippy
@@ -206,6 +207,12 @@ export default function ClosetPage() {
           </div>
         )}
 
+      </header>
+
+      <HomeOutfits items={liveItems} />
+
+      <section id="my-wardrobe" className="scroll-mt-32 px-5 pt-2">
+        <h2 className="font-serif text-2xl">My Wardrobe</h2>
         {/* Horizontal Category Pill Carousel */}
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pt-3 pb-1 -mx-5 px-5 scroll-smooth">
           {CATEGORIES.map((cat) => {
@@ -245,7 +252,7 @@ export default function ClosetPage() {
             );
           })}
         </div>
-      </header>
+      </section>
 
       {/* Grid Meta Information Bar with Generous Breathing Room */}
       <section className="px-5 pt-3 pb-2 flex items-center justify-between text-xs text-[#8C887B]">
@@ -260,7 +267,6 @@ export default function ClosetPage() {
 
       {/* Clean Asymmetric 2-Column Grid (Strict 3:4 Aspect Ratio, Minimalist, No Heavy Borders) */}
       <main className="flex-1 px-5 pt-1">
-        <OutfitStudio home />
         {isLoading ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-8 items-start">
             {[1, 2, 3, 4].map((i) => (
@@ -392,7 +398,7 @@ export default function ClosetPage() {
 
                     {/* Brand and Color in muted secondary text underneath */}
                     <div className="flex items-center justify-between text-[11px] text-[#8C887B] mt-0.5">
-                      <span className="truncate">{item.brand || "Drippy Archive"}</span>
+                      {item.brand && <span className="truncate">{item.brand}</span>}
                       {item.color && (
                         <span className="text-[10px] text-[#8C887B]/80 font-normal flex items-center gap-1 flex-shrink-0">
                           <span

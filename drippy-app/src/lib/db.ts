@@ -45,6 +45,8 @@ export interface Outfit {
   favorite: boolean;
   createdAt: number;
   lastWorn?: number;
+  removedItemCount?: number;
+  weatherSummary?: string;
 }
 
 export type TrackType = "campus" | "gym" | "primary" | "secondary" | string;
@@ -607,6 +609,7 @@ export async function safeDeleteWardrobeItem(id: number): Promise<void> {
         const nextIds = outfit.itemIds.filter((itemId) => itemId !== id);
         await db.outfits.update(outfit.id, {
           itemIds: nextIds,
+          removedItemCount: (outfit.removedItemCount ?? 0) + outfit.itemIds.length - nextIds.length,
         });
       }
     }
@@ -639,9 +642,10 @@ export async function setPlanSlot(
 
 export const planGarmentRoles = { topId: "top", bottomId: "bottom", footwearId: "footwear", onePieceId: "one_piece", outerwearId: "outerwear", accessoryId: "accessory" } as const;
 
-async function checkGarments(ids: number[], roles?: Partial<Record<keyof typeof planGarmentRoles, number>>) {
+async function checkGarments(ids: number[], roles?: Partial<Record<keyof typeof planGarmentRoles, number>>, requireClean = false) {
   if (new Set(ids).size !== ids.length) throw new Error("Choose a different garment for each role.");
   const garments = await db.wardrobe_items.bulkGet(ids);
+  if (requireClean && garments.some(item => item?.laundryStatus === "in_wash" || (item as (WardrobeItem & {inLaundry?: boolean}) | undefined)?.inLaundry)) throw new Error("A garment is in the laundry.");
   if (garments.some(item => !item)) throw new Error("A garment was deleted. Choose another piece.");
   for (const key of Object.keys(planGarmentRoles) as (keyof typeof planGarmentRoles)[]) {
     const id = roles?.[key];
@@ -650,11 +654,19 @@ async function checkGarments(ids: number[], roles?: Partial<Record<keyof typeof 
   }
 }
 
-export async function saveLook(look: Omit<Outfit, "id">) {
+export async function saveLook(look: Omit<Outfit, "id">, updateId?: number) {
   return db.transaction("rw", db.wardrobe_items, db.outfits, async () => {
     if (!look.itemIds.length) throw new Error("Choose a wardrobe garment first.");
-    await checkGarments(look.itemIds);
-    return db.outfits.add(look);
+    await checkGarments(look.itemIds,undefined,true);
+    if (updateId === undefined) return db.outfits.add(look);
+    const existing = await db.outfits.get(updateId);
+    if (!existing) throw new Error("This saved look was deleted.");
+    await db.outfits.put({
+      ...existing,...look,id:updateId,createdAt:existing.createdAt,
+      favorite:existing.favorite,season:existing.season,removedItemCount:0,
+      tags:[...new Set([...existing.tags.filter(tag => tag !== "everyday" && tag !== "creative"), ...look.tags])],
+    });
+    return updateId;
   });
 }
 
