@@ -1,5 +1,13 @@
 # Drippy V1 QA report
 
+## Colour intelligence V2
+
+- Passed 112 Vitest tests across 11 files, ESLint, non-incremental TypeScript, production build and Git whitespace checks.
+- All 23 names and hex values match their expected families, neutral roles and temperature tendencies. All round-trip exactly through OKLCH. Reference cases include sRGB primaries, black, grey, white and circular hue wraparound.
+- Production outfit tests cover analogous, monochromatic, complementary and split-complementary hues, saturation, neutral anchors, contrast, missing metadata and mode ranking.
+- Passed 16 Playwright cases with isolated desktop and 390 × 844 mobile Chromium. Inspected both colour.png captures in test-results. Mocked uncertain White/Rust suggestions were corrected to Navy/Cream, then Cobalt/White after reload. IndexedDB retained the photo.
+- No live Gemini calls. Colour recognition accuracy on real photos and live weekly generation remain unverified. Custom hex names are nearest-palette estimates.
+
 ## Verified on the resumed checkpoint
 
 | Check | Result |

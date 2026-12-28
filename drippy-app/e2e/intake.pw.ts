@@ -147,3 +147,29 @@ test("limits bulk analysis to two requests and supports removal and retry", asyn
   await page.getByRole("button", {name:"Add 2 Pieces to Wardrobe"}).click();
   await expect.poll(async () => (await garments(page)).map(item => item.name)).toEqual(["Retried garment", "Analyzed 2"]);
 });
+
+test("corrects suggested colors and persists both through edit", async ({page}, info) => {
+  await page.route("**/api/autotag", route => route.fulfill({json: {
+    ...suggestion("Striped shirt"), secondaryColor: "Rust", pattern: "Stripes", uncertain: true,
+  }}));
+  await open(page);
+  await input(page).setInputFiles(await photo(page, "stripes"));
+  const secondary = page.getByLabel("Secondary color");
+  await expect(secondary).toHaveValue("Rust");
+  const swatch = (name: string) => page.getByRole("button", {name, exact:true});
+  await swatch("White").click();
+  await swatch("Navy").click();
+  await secondary.selectOption("Cream");
+  await secondary.evaluate(el => el.scrollIntoView({block:"center"}));
+  await page.screenshot({path:info.outputPath("colour.png")});
+  await swatch("Add to Wardrobe").click();
+  await expect.poll(() => garments(page)).toMatchObject([{color:"#1B263B",secondaryColor:"Cream",pattern:"Stripes"}]);
+  await page.reload();
+  await swatch("Edit Striped shirt").click();
+  await expect(secondary).toHaveValue("Cream");
+  await page.getByRole("button", {name:/Navy.*#1B263B/i}).click();
+  await swatch("Cobalt").click();
+  await secondary.selectOption("White");
+  await swatch("Save Changes").click();
+  await expect.poll(() => garments(page)).toMatchObject([{color:"#0047AB",secondaryColor:"White",imageUrl:expect.stringMatching(/^data:image/)}]);
+});

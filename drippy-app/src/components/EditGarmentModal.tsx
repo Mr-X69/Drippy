@@ -23,6 +23,7 @@ import {
 } from "@/lib/db";
 import { DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
 import { cn } from "@/lib/utils";
+import { SecondaryColor } from "./SecondaryColor";
 import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 
@@ -507,9 +508,10 @@ function EditGarmentSheet({
             </div>
           </div>
 
+          <SecondaryColor value={details.secondaryColor} onChange={secondaryColor => { setDetails({ ...details, secondaryColor }); }} />
           <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary><div className="mt-2 grid grid-cols-2 gap-2">
-            {DETAIL_FIELDS.filter(key => key !== "subCategory").map(key => <label key={key} className="text-xs">
-              {key === "secondaryColor" ? "Secondary color" : key}
+            {DETAIL_FIELDS.filter(key => key !== "subCategory" && key !== "secondaryColor").map(key => <label key={key} className="text-xs">
+              {key}
               <input className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" value={details[key] ?? ""} onChange={e => setDetails({ ...details, [key]: e.target.value })} />
             </label>)}
           </div></details>

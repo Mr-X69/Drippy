@@ -250,8 +250,6 @@ STRICT RULES:
    - bottomId: ID of a bottom (or leave null if dress/one-piece is used)
    - footwearId: ID of a shoe/footwear (REQUIRED)
    - onePieceId: ID of a dress (if using dress instead of top+bottom)
-   - harmonyScore: number between 1.0 and 10.0
-   - reasoning: explanation of why this outfit suits the occasion and climate.
 3. If occasion is 'gym', ONLY pick items with activewear/gym tags.
 4. If a day is marked Rest Day, return null for that day.`;
 
@@ -266,13 +264,13 @@ STRICT RULES:
               schedule: {
                 type: Type.OBJECT,
                 properties: {
-                  Mon: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Tue: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Wed: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Thu: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Fri: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Sat: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
-                  Sun: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER }, harmonyScore: { type: Type.NUMBER }, reasoning: { type: Type.STRING } } },
+                  Mon: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Tue: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Wed: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Thu: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Fri: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Sat: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
+                  Sun: { type: Type.OBJECT, properties: { topId: { type: Type.INTEGER }, bottomId: { type: Type.INTEGER }, footwearId: { type: Type.INTEGER }, onePieceId: { type: Type.INTEGER } } },
                 },
               },
             },
@@ -293,32 +291,14 @@ STRICT RULES:
           if (aiDay && !pref.isRestDay) {
             const validation = validateOutfitAgainstInventory(aiDay, cleanItems, pref.occasion);
             if (validation.isValid && validation.verifiedItems) {
-              const top = cleanItems.find((i) => i.id === aiDay.topId);
-              const bottom = cleanItems.find((i) => i.id === aiDay.bottomId);
-              const footwear = cleanItems.find((i) => i.id === aiDay.footwearId);
-              const onePiece = cleanItems.find((i) => i.id === aiDay.onePieceId);
-
-              scheduleResult[day].primary = {
-                structure: onePiece ? "one_piece" : "standard",
+              // Score exactly the validated selection, without adding other inventory.
+              const selection = generateDeterministicOutfit({
+                inventory: validation.verifiedItems,
+                requiredItemIds: validation.verifiedItems.map(item => item.id!),
                 occasion: pref.occasion,
-                top,
-                bottom,
-                footwear,
-                onePiece,
-                pieces: validation.verifiedItems.map((item) => ({
-                  role: item.id === aiDay.topId ? "top" : item.id === aiDay.bottomId ? "bottom" : item.id === aiDay.onePieceId ? "one_piece" : "footwear",
-                  item,
-                })),
-                harmonyScore: Math.round(Number(aiDay.harmonyScore || 8.5) * 10) / 10,
-                harmonyPercentage: Math.round(Number(aiDay.harmonyScore || 8.5) * 10),
-                breakdown: {
-                  colorScore: 30,
-                  formalityScore: 30,
-                  weatherScore: 18,
-                  bonusScore: 7,
-                },
-                reasoning: String(aiDay.reasoning || "Neural curated harmonious silhouette.").trim(),
-              };
+                weather,
+              });
+              if (selection.outfit) scheduleResult[day].primary = selection.outfit;
             }
           }
         }

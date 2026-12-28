@@ -25,6 +25,7 @@ import {
   WardrobeItem,
 } from "@/lib/db";
 import { cn } from "@/lib/utils";
+import { SecondaryColor } from "./SecondaryColor";
 import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 
@@ -1043,9 +1044,10 @@ export default function AddGarmentModal({
                 />
               </div>
 
+              <SecondaryColor value={details.secondaryColor} onChange={secondaryColor => { dirty.current.add("secondaryColor"); setDetails({ ...details, secondaryColor }); }} />
               <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary>
-                <div className="mt-2 grid grid-cols-2 gap-2">{DETAIL_FIELDS.map(key => <label key={key} className="text-xs">
-                  {key === "subCategory" ? "Subcategory" : key === "secondaryColor" ? "Secondary color" : key}
+                <div className="mt-2 grid grid-cols-2 gap-2">{DETAIL_FIELDS.filter(key => key !== "secondaryColor").map(key => <label key={key} className="text-xs">
+                  {key === "subCategory" ? "Subcategory" : key}
                   <input value={details[key] ?? ""} onChange={e => { dirty.current.add(key); setDetails({ ...details, [key]: e.target.value }); }}
                     className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" />
                 </label>)}</div>
@@ -1067,7 +1069,7 @@ export default function AddGarmentModal({
                 {/* 2. REFINED COLOR SELECTOR (Dropdown / Popover) */}
                 <div className="relative">
                   <label className="text-[10px] font-semibold uppercase tracking-widest text-[#8C887B] block mb-1">
-                    Color Swatch
+                    Primary color
                   </label>
                   <button
                     type="button"
@@ -1408,6 +1410,7 @@ export default function AddGarmentModal({
                               <option value="">Unspecified</option>{CLOTHING_COLORS.map(c => <option key={c.hex} value={c.hex}>{c.name}</option>)}
                             </select>
                           </div>
+                          <SecondaryColor value={item.secondaryColor} onChange={secondaryColor => updateBulkItem(item.id, { secondaryColor })} />
 
                           {item.status === "error" && (
                             <span className="text-[#9A4C3D] font-medium text-[10px] max-w-[180px]">

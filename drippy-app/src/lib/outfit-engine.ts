@@ -1,4 +1,4 @@
-import { describeColor, type PaletteFamily } from "./colors";
+import { describeColor, hueDistance, type PaletteFamily } from "./colors";
 import type { WardrobeItem } from "./db";
 import type { WeatherData } from "./weather";
 
@@ -173,7 +173,6 @@ export function getGarmentFormality(item: WardrobeItem): FormalityLevel {
 export type ColorFamily = PaletteFamily | "unknown" | "warm_accent" | "cool_accent";
 
 export function mapColorToFamily(value?: string): ColorFamily {
-  if (value?.toLowerCase() === "#f5f5dc") return "earth_beige"; // legacy beige swatch
   return describeColor(value)?.family ?? "unknown";
 }
 
@@ -181,70 +180,15 @@ export function mapColorToFamily(value?: string): ColorFamily {
  * Deterministic Color Harmony Calculation between garment color families (0 to 35 pts)
  */
 export function evaluateColorHarmony(families: ColorFamily[]): { score: number; reasoning: string } {
-  if (families.length === 0) return { score: 25, reasoning: "Neutral color balance." };
-
-  const neutrals: ColorFamily[] = ["black", "white", "grey", "earth_beige"];
-  const allNeutral = families.every((f) => neutrals.includes(f));
-  const uniqueFamilies = Array.from(new Set(families));
-
-  // Monochromatic or clean single family with neutrals
-  if (uniqueFamilies.length === 1) {
-    return {
-      score: 33,
-      reasoning: `Sophisticated monochromatic ${uniqueFamilies[0].replace("_", " ")} palette.`,
-    };
-  }
-
-  // All neutrals (e.g. Alabaster top + Slate trousers + White sneakers)
-  if (allNeutral) {
-    return {
-      score: 34,
-      reasoning: "Disciplined quiet-luxury neutral palette with subtle value contrast.",
-    };
-  }
-
-  // Neutral anchor + 1 accent tone (e.g., Cream top + Navy denim or Mustard top + Slate trousers)
-  const nonNeutrals = families.filter((f) => !neutrals.includes(f));
-  if (nonNeutrals.length === 1) {
-    return {
-      score: 32,
-      reasoning: `Clean focal ${nonNeutrals[0].replace("_", " ")} balanced by grounding neutral foundations.`,
-    };
-  }
-
-  // Classic complementary pairs (Forest Green + Earth Beige, Navy Blue + Earth Beige)
-  const hasForestAndEarth = families.includes("forest_green") && families.includes("earth_beige");
-  const hasNavyAndEarth = families.includes("navy_blue") && families.includes("earth_beige");
-  const hasForestAndBlack = families.includes("forest_green") && families.includes("black");
-
-  if (hasForestAndEarth || hasNavyAndEarth || hasForestAndBlack) {
-    return {
-      score: 31,
-      reasoning: "Harmonious complementary earth and natural tones with rich visual depth.",
-    };
-  }
-
-  // Multiple competing non-neutral accents without neutral anchor
-  if (nonNeutrals.length >= 3) {
-    return {
-      score: 18,
-      reasoning: "Competing high-saturation accent colors without sufficient neutral balance.",
-    };
-  }
-
-  // Multiple accent clash check (e.g. warm red + forest green without neutral dominance)
-  const hasWarmAndCool = families.includes("warm_accent") && (families.includes("forest_green") || families.includes("cool_accent"));
-  if (hasWarmAndCool && !allNeutral) {
-    return {
-      score: 20,
-      reasoning: "High-contrast dynamic palette with contrasting tonal temperatures.",
-    };
-  }
-
-  return {
-    score: 28,
-    reasoning: "Balanced, coordinated palette with cohesive tonal transitions.",
+  // Legacy family-only callers lack exact shades. Use representative picker swatches.
+  const examples: Record<Exclude<ColorFamily,"unknown">,string> = {
+    black:"Black", white:"White", grey:"Heather Grey", earth_beige:"Beige",
+    navy_blue:"Navy", forest_green:"Forest Green", red:"Crimson", orange:"Rust",
+    yellow:"Yellow", purple:"Lavender", pink:"Pastel Pink", warm_accent:"Crimson", cool_accent:"Cobalt",
   };
+  const known = families.filter(f => f !== "unknown");
+  const result = scorePalette(known.map(f => describeColor(examples[f])!), "everyday");
+  return { ...result, reasoning: [known.join(", ").replaceAll("_"," "), result.reasoning].join(" ").trim() };
 }
 
 /**
@@ -425,29 +369,49 @@ export function evaluateWeatherSuitability(
 export type RecommendationMode = "everyday" | "creative";
 
 function scorePalette(colors: NonNullable<ReturnType<typeof describeColor>>[], mode: RecommendationMode) {
-  if (colors.length < 2) return { score: 16, reasoning: "Too few recorded colors for a palette comparison." };
+  if (colors.length < 2) return { score: 0, reasoning: "Too few recorded colors for a palette comparison." };
   const accents = colors.filter(c => !c.neutral && c.hue !== null);
+  const anchored = accents.length < colors.length;
   const contrast = Math.max(...colors.map(c => c.lightness)) - Math.min(...colors.map(c => c.lightness));
-  const angles = accents.flatMap((a, i) => accents.slice(i + 1).map(b => {
-    const d = Math.abs(a.hue! - b.hue!);
-    return Math.min(d, 360 - d);
-  }));
-  const span = Math.max(0, ...angles);
-  const relationship = accents.length === 0 ? "neutral palette" : accents.length === 1 ? "neutral balance with one accent"
-    : span < 18 ? "monochromatic hues" : span < 60 ? "analogous hues"
-    : span >= 158 ? "complementary contrast" : span >= 135 ? "near-complementary contrast" : "mixed hues";
-  const split = angles.filter(d => d >= 125 && d <= 168).length >= 2 && angles.some(d => d >= 30 && d <= 85);
-  const tendencies = new Set(accents.map(c => c.tendency));
-  const temperatureContrast = tendencies.has("warm") && tendencies.has("cool");
-  const boldCount = accents.filter(c => c.chroma >= 0.14).length;
+  const hues = accents.map(c => c.hue!);
+  const angles = hues.flatMap((a,i) => hues.slice(i+1).map(b => hueDistance(a,b)!));
+  const span = Math.max(0,...angles);
+  // Both arms must flank the same opposite hue. Reject stray fourth hues.
+  const split = hues.length >= 3 && hues.some(center => {
+    const offsets = hues.map(h => (h-center+360)%360).filter(d => d >= 18 && d <= 342);
+    return offsets.every(d => (d >= 135 && d <= 165) || (d >= 195 && d <= 225))
+      && offsets.some(d => d < 180) && offsets.some(d => d > 180);
+  });
+  const opposed = span >= 135 && angles.every(d => d <= 45 || d >= 135);
+  const mixed = span >= 60 && !split && !opposed;
+  const relationship = !accents.length ? "neutral palette" : accents.length === 1 ? "neutral balance with one accent"
+    : span < 18 ? "monochromatic hues" : span < 60 ? "analogous hues" : split ? "split-complementary contrast"
+    : mixed ? "mixed hues" : span >= 158 ? "complementary contrast" : "near-complementary contrast";
+  const tendencies = new Set(colors.map(c => c.tendency));
+  const temperature = tendencies.has("warm") && tendencies.has("cool");
+  const vivid = accents.filter(c => c.chroma >= 0.13);
+  const muted = colors.some(c => c.chroma < 0.08);
   const creative = mode === "creative";
-  const hueBonus = creative ? (span >= 125 || split ? 9 : span >= 22 ? 6 : 1)
-    : accents.length <= 1 || span < 60 ? 9 : colors.some(c => c.neutral) ? 6 : 2;
-  const contrastBonus = Math.min(5, Math.round(contrast * (creative ? 9 : 8)));
+  // 14 hue coherence + 9 value separation + 8 chroma balance + 4 temperature.
+  const harmony = mixed ? (anchored ? 6 : 2) : opposed || split ? (creative ? 14 : anchored ? 10 : 7)
+    : creative ? (span >= 18 ? 10 : 6) : 14;
+  const value = Math.min(9, Math.round(contrast * 16));
+  const saturation = !vivid.length ? (creative ? 4 : 8) : muted ? 8 : creative ? 5 : 3;
+  const crowding = span >= 60 ? Math.max(0, vivid.length - 2) * (creative ? 2 : 4) : 0;
+  const warmth = temperature === creative ? 4 : 2;
   return {
-    score: Math.min(35, 20 + hueBonus + contrastBonus + (creative && temperatureContrast || !creative && !temperatureContrast ? 1 : 0) - (boldCount >= 3 && !creative ? 4 : 0)),
-    reasoning: `The recorded colors give ${split ? "split-complementary contrast" : relationship} with ${contrast > 0.4 ? "strong" : "subtle"} light–dark contrast.${temperatureContrast ? " Warm and cool tones alternate." : ""}`,
+    score: Math.max(0, harmony + value + saturation + warmth - crowding),
+    reasoning: "The recorded colors give " + relationship + " with " +
+      (contrast > 0.4 ? "strong" : contrast < 0.05 ? "minimal" : "moderate") + " light–dark contrast." +
+      (temperature ? " Warm and cool tones meet." : "") +
+      (vivid.length && muted ? " Muted tones balance vivid accents." : ""),
   };
+}
+
+function garmentColors(item: WardrobeItem) {
+  const primary = describeColor(item.color);
+  const secondary = describeColor(item.secondaryColor);
+  return [primary, secondary?.hex === primary?.hex ? null : secondary].filter(c => c != null);
 }
 
 function isAvailable(item: WardrobeItem) {
@@ -521,7 +485,7 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   const footwearInLaundry = inventory.some(p => roleOf(p) === "footwear" && !isAvailable(p));
   const missingReason = footwearInLaundry ? "in_laundry" : "absent";
   const missingExplanation = footwearInLaundry ? "Footwear is in laundry." : "No compatible footwear available.";
-  const cache = new Map(clean.map(p => [p.id, [describeColor(p.color), describeColor(p.secondaryColor)].filter(c => c != null)]));
+  const cache = new Map(clean.map(p => [p.id, garmentColors(p)]));
   const features = new Map(clean.map(item => {
     const text = [item.name, item.subCategory, ...item.tags].join(" ").toLowerCase();
     return [item.id, {

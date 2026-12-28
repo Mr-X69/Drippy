@@ -1,5 +1,11 @@
 # Drippy V1 execution status
 
+## Colour intelligence V2
+
+Started from clean `codex/p0-data-safety` at `6aadc3c`. Verified all 23 existing palette mappings. Added inverse OKLCH conversion, circular hue distance, shared primary and secondary scoring, and editable secondary colours in single, bulk and edit flows. Weekly AI selections now receive calculated scores. No schema or dependency changes. Verification passed (112 Vitest and 16 Chromium cases). Live vision accuracy remains unmeasured.
+
+## Historical checkpoint
+
 Branch `codex/p0-data-safety` at `955cbcb`. Git confirmed on resume that this was the sole commit and that all earlier mission changes were local and uncommitted.
 
 ## Resume inventory
