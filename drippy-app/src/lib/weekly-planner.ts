@@ -1,0 +1,63 @@
+import { db, setFullPlanOutfit, type DayOfWeek, type PlanSlot } from "./db";
+import { generateDeterministicOutfit, type OutfitOccasion } from "./outfit-engine";
+import type { WeatherData } from "./weather";
+
+const week: DayOfWeek[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export function isPlanLocked(slot?: PlanSlot) {
+  return Boolean(slot?.itemIds.length && slot.isLocked !== false);
+}
+
+export function defaultOccasion(day: DayOfWeek): OutfitOccasion {
+  return day === "Sat" || day === "Sun" ? "casual" : "college";
+}
+
+export async function togglePlanLock(day: DayOfWeek) {
+  await db.transaction("rw", db.planned_slots, async () => {
+    const slot = await db.planned_slots.where({ day, track: "campus" }).first();
+    if (slot?.id && slot.itemIds.length) {
+      await db.planned_slots.update(slot.id, { isLocked: !isPlanLocked(slot) });
+    }
+  });
+}
+
+const coreIds = (slot: PlanSlot) => [slot.topId, slot.bottomId, slot.onePieceId, slot.footwearId]
+  .filter((id): id is number => id !== undefined);
+const signature = (ids: number[]) => ids.slice().sort((a,b) => a-b).join(",");
+
+export async function curatePlanner(weather: WeatherData | null, selectedDay?: DayOfWeek) {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
+    const inventory = await db.wardrobe_items.toArray();
+    const slots = (await db.planned_slots.toArray()).filter(slot => slot.track === "campus");
+    const history = slots
+      .filter(slot => selectedDay ? slot.day !== selectedDay : isPlanLocked(slot) || slot.isRestDay || slot.occasion === "rest")
+      .map(coreIds).filter(ids => ids.length);
+    const result = { saved: 0, repeated: 0, unavailable: 0, protected: 0, error: "" };
+    for (const day of selectedDay ? [selectedDay] : week) {
+      const slot = slots.find(value => value.day === day);
+      if (slot?.isRestDay || slot?.occasion === "rest" || isPlanLocked(slot)) {
+        result.protected++;
+        continue;
+      }
+      const occasion = (slot?.occasion as OutfitOccasion | undefined) ?? defaultOccasion(day);
+      const recommendation = generateDeterministicOutfit({
+        inventory, occasion, weather, previousOutfits: history, avoidRepeatCore: true,
+        replaceOutfit: selectedDay && slot ? coreIds(slot) : undefined,
+      });
+      const fit = recommendation.outfit;
+      if (!fit) {
+        result.unavailable++;
+        result.error = recommendation.error ?? "No compatible outfit.";
+        if (slot?.itemIds.length) history.push(coreIds(slot));
+        continue;
+      }
+      const ids = fit.pieces.filter(p => p.role !== "outerwear" && p.role !== "accessory").map(p => p.item.id!);
+      if (history.some(prior => signature(prior) === signature(ids))) result.repeated++;
+      history.push(ids);
+      await setFullPlanOutfit(day, "campus", fit.top?.id, fit.bottom?.id, fit.footwear?.id, fit.harmonyScore, fit.reasoning, {
+        occasion, onePieceId: fit.onePiece?.id, outerwearId: fit.outerwear?.id, accessoryId: fit.accessory?.id, isLocked: false,
+      });
+      result.saved++;
+    }
+    return result;
+  });
+}

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import "fake-indexeddb/auto";
 import {
   db,
@@ -356,12 +356,16 @@ describe("Core Functional Fixes: Garments, Styling & Weather", () => {
         country: "India",
       });
 
-      const weather = await getLiveWeather();
-      // If network is available, it returns live weather for Kolhapur with isManualLocation: true
-      if (weather) {
-        expect(weather.isManualLocation).toBe(true);
-        expect(weather.locationName).toContain("Kolhapur");
-        expect(weather.temperature).toBeDefined();
+      const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ current: {temperature_2m: 24, weather_code: 0} }));
+      try {
+        const weather = await getLiveWeather();
+        expect(weather?.isManualLocation).toBe(true);
+        expect(weather?.locationName).toContain("Kolhapur");
+        expect(weather?.temperature).toBe(24);
+        expect(request).toHaveBeenCalledTimes(1);
+      } finally {
+        request.mockRestore();
+        clearConfiguredLocation();
       }
     });
 

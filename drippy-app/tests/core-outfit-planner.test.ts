@@ -365,7 +365,7 @@ describe("Core Outfit Recommendation Engine & Custom Planner", () => {
 
   describe("6. Customizable Planner Persistence & Single-Day Curation", () => {
     it("persists a full outfit for a single day in Dexie without overwriting other days", async () => {
-      // Setup Monday and Tuesday
+      await db.wardrobe_items.bulkAdd([sampleNavyTee, sampleBlackChinos, sampleWhiteSneakers, sampleLinenDress, sampleGymTop]);
       await setFullPlanOutfit("Mon", "campus", 101, 102, 103, 8.8, "Monday fit", {
         occasion: "college",
       });

@@ -18,8 +18,10 @@ import {
   Search,
   Navigation,
 } from "lucide-react";
+import BackupControls from "@/components/BackupControls";
 import {
   db,
+  clearWardrobeAndPlannerData,
   loadSampleWardrobe,
   auditWardrobeRecords,
   pruneDuplicateSamples,
@@ -111,7 +113,7 @@ export default function SettingsPage() {
     }
   };
 
-  const handleSelectCity = async (city: GeocodedCity) => {
+  const handleSelectCity = (city: GeocodedCity) => {
     const loc: ConfiguredLocation = {
       type: "manual",
       name: `${city.name}${city.admin1 ? `, ${city.admin1}` : ""}${city.country ? `, ${city.country}` : ""}`,
@@ -124,22 +126,16 @@ export default function SettingsPage() {
     setConfiguredLoc(loc);
     setSearchResults([]);
     setCityQuery("");
+    setWeatherPreview(null);
     setIsLoadingWeather(true);
-    try {
-      const weather = await fetchCurrentWeather(city.latitude, city.longitude);
-      setWeatherPreview(weather);
-      setToastMessage(`Weather location set to ${city.name}.`);
-      setTimeout(() => setToastMessage(null), 3000);
-    } catch (err) {
-      console.error("Failed to fetch weather for selected city:", err);
-    } finally {
-      setIsLoadingWeather(false);
-    }
+    setToastMessage("Weather location saved.");
+    setTimeout(() => setToastMessage(null), 3000);
   };
 
   const handleResetToGeolocation = () => {
     clearConfiguredLocation();
     setConfiguredLoc(null);
+    setIsLoadingWeather(false);
     setWeatherPreview(null);
     setToastMessage("Reset to browser dynamic geolocation.");
     setTimeout(() => setToastMessage(null), 3000);
@@ -160,6 +156,8 @@ export default function SettingsPage() {
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err) {
       console.error("Failed to prune duplicates:", err);
+      setToastMessage("Operation failed. Check your wardrobe before retrying.");
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsResetting(false);
     }
@@ -180,6 +178,8 @@ export default function SettingsPage() {
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err) {
       console.error("Failed to sanitize images:", err);
+      setToastMessage("Operation failed. Check your wardrobe before retrying.");
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsResetting(false);
     }
@@ -203,6 +203,8 @@ export default function SettingsPage() {
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err) {
       console.error("Failed to purge legacy samples:", err);
+      setToastMessage("Operation failed. Check your wardrobe before retrying.");
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsResetting(false);
     }
@@ -217,26 +219,30 @@ export default function SettingsPage() {
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err) {
       console.error("Failed to load sample wardrobe:", err);
+      setToastMessage("Operation failed. Check your wardrobe before retrying.");
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsResetting(false);
     }
   };
 
   const handleResetData = async () => {
-    if (!confirm("Are you sure you want to clear your wardrobe and reset to sample pieces? This cannot be undone.")) {
+    if (!confirm("Delete all garments, saved outfits and planned slots and load sample garments? This cannot be undone.")) {
       return;
     }
     setIsResetting(true);
     try {
-      await db.wardrobe_items.clear();
-      await db.outfits.clear();
-      await db.planned_slots.clear();
-      await loadSampleWardrobe();
+      await db.transaction("rw", db.wardrobe_items, db.outfits, db.planned_slots, async () => {
+        await clearWardrobeAndPlannerData();
+        await loadSampleWardrobe();
+      });
       await refreshAudit();
       setToastMessage("Wardrobe reset to curated editorial defaults.");
       setTimeout(() => setToastMessage(null), 3000);
     } catch (err) {
       console.error("Failed to reset database:", err);
+      setToastMessage("Operation failed. Check your wardrobe before retrying.");
+      setTimeout(() => setToastMessage(null), 4000);
     } finally {
       setIsResetting(false);
     }
@@ -273,6 +279,7 @@ export default function SettingsPage() {
 
       {/* Main Settings Body */}
       <main className="px-5 pt-4 flex flex-col gap-5">
+        <BackupControls />
         {/* Section 1: AI & Vision Pipeline */}
         <section className="bg-[#FFFFFF] rounded-3xl p-4 shadow-[0_4px_24px_rgba(0,0,0,0.03)] flex flex-col gap-3">
           <div className="flex items-center gap-2.5 pb-2 border-b border-[#EAE7E1]/60">

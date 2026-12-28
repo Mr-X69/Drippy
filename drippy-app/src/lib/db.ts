@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import { normalizeCategoryToRole } from "./outfit-engine";
 import { getNeutralPlaceholder } from "./placeholders";
 
 export type GarmentCategory =
@@ -17,6 +18,10 @@ export interface WardrobeItem {
   category: GarmentCategory | string;
   subCategory?: string;
   color: string;
+  secondaryColor?: string;
+  pattern?: string;
+  style?: string;
+  formality?: string;
   brand?: string;
   imageUrl: string;
   tags: string[];
@@ -58,6 +63,7 @@ export interface PlanSlot {
   accessoryId?: number;
   occasion?: string;
   isRestDay?: boolean;
+  isLocked?: boolean;
   harmonyScore?: number;
   reasoning?: string;
   updatedAt: number;
@@ -314,18 +320,14 @@ export async function seedInitialWardrobeIfEmpty(): Promise<WardrobeItem[]> {
 
 // Explicit manual action: only called when user deliberately requests sample data
 export async function loadSampleWardrobe(): Promise<WardrobeItem[]> {
-  if (!isStorageAvailable()) return [];
-  try {
+  return db.transaction("rw", db.wardrobe_items, async () => {
     const samplesToInsert = INITIAL_GARMENTS.map((g) => ({
       ...g,
       isSample: true,
     }));
     await db.wardrobe_items.bulkAdd(samplesToInsert);
     return await db.wardrobe_items.toArray();
-  } catch (error) {
-    console.error("Failed to load sample wardrobe:", error);
-    return [];
-  }
+  });
 }
 
 // Known legacy sample photo identifiers from previous seed definitions
@@ -420,17 +422,18 @@ export async function auditWardrobeRecords(): Promise<WardrobeAuditReport> {
  * Safely removes only confirmed duplicate sample records, keeping the primary sample and all genuine user items.
  */
 export async function pruneDuplicateSamples(): Promise<{ removedCount: number; remainingCount: number }> {
-  if (!isStorageAvailable()) return { removedCount: 0, remainingCount: 0 };
-  const audit = await auditWardrobeRecords();
-  const idsToDelete = audit.duplicateSamples
-    .map((item) => item.id)
-    .filter((id): id is number => typeof id === "number");
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+    const audit = await auditWardrobeRecords();
+    const idsToDelete = audit.duplicateSamples
+      .map((item) => item.id)
+      .filter((id): id is number => typeof id === "number");
 
-  if (idsToDelete.length > 0) {
-    await db.wardrobe_items.bulkDelete(idsToDelete);
-  }
-  const remainingCount = await db.wardrobe_items.count();
-  return { removedCount: idsToDelete.length, remainingCount };
+    if (idsToDelete.length > 0) {
+      for (const id of idsToDelete) await safeDeleteWardrobeItem(id);
+    }
+    const remainingCount = await db.wardrobe_items.count();
+    return { removedCount: idsToDelete.length, remainingCount };
+  });
 }
 
 /**
@@ -438,37 +441,39 @@ export async function pruneDuplicateSamples(): Promise<{ removedCount: number; r
  * by setting their imageUrl to an intentional neutral placeholder.
  */
 export async function sanitizeMislabeledSampleImages(): Promise<number> {
-  if (!isStorageAvailable()) return 0;
-  const audit = await auditWardrobeRecords();
-  let updatedCount = 0;
-  for (const item of audit.mislabeledImageSamples) {
-    if (item.id) {
-      const neutralUri = getNeutralPlaceholder(item.category, item.color);
-      await db.wardrobe_items.update(item.id, {
-        imageUrl: neutralUri,
-        updatedAt: Date.now(),
-      });
-      updatedCount++;
+  return db.transaction("rw", db.wardrobe_items, async () => {
+    const audit = await auditWardrobeRecords();
+    let updatedCount = 0;
+    for (const item of audit.mislabeledImageSamples) {
+      if (item.id) {
+        const neutralUri = getNeutralPlaceholder(item.category, item.color);
+        await db.wardrobe_items.update(item.id, {
+          imageUrl: neutralUri,
+          updatedAt: Date.now(),
+        });
+        updatedCount++;
+      }
     }
-  }
-  return updatedCount;
+    return updatedCount;
+  });
 }
 
 /**
  * Purges ALL confirmed legacy sample records, strictly preserving all genuine user garments.
  */
 export async function purgeAllLegacySamples(): Promise<{ removedCount: number; genuinePreservedCount: number }> {
-  if (!isStorageAvailable()) return { removedCount: 0, genuinePreservedCount: 0 };
-  const audit = await auditWardrobeRecords();
-  const idsToDelete = [...audit.legacySamples, ...audit.duplicateSamples]
-    .map((item) => item.id)
-    .filter((id): id is number => typeof id === "number");
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+    const audit = await auditWardrobeRecords();
+    const idsToDelete = [...audit.legacySamples, ...audit.duplicateSamples]
+      .map((item) => item.id)
+      .filter((id): id is number => typeof id === "number");
 
-  if (idsToDelete.length > 0) {
-    await db.wardrobe_items.bulkDelete(idsToDelete);
-  }
-  const remainingCount = await db.wardrobe_items.count();
-  return { removedCount: idsToDelete.length, genuinePreservedCount: remainingCount };
+    if (idsToDelete.length > 0) {
+      for (const id of idsToDelete) await safeDeleteWardrobeItem(id);
+    }
+    const remainingCount = await db.wardrobe_items.count();
+    return { removedCount: idsToDelete.length, genuinePreservedCount: remainingCount };
+  });
 }
 
 /**
@@ -476,14 +481,11 @@ export async function purgeAllLegacySamples(): Promise<{ removedCount: number; g
  * preventing dangling ID references.
  */
 export async function clearWardrobeAndPlannerData(): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
     await db.wardrobe_items.clear();
     await db.outfits.clear();
     await db.planned_slots.clear();
-  } catch (err) {
-    console.error("Failed to clear wardrobe and planner data:", err);
-  }
+  });
 }
 
 // Data access helpers
@@ -502,25 +504,27 @@ export async function getAllWardrobeItems(onlyClean = false): Promise<WardrobeIt
 }
 
 export async function toggleFavoriteItem(id: number): Promise<boolean> {
-  if (!isStorageAvailable()) return false;
-  const item = await db.wardrobe_items.get(id);
-  if (!item) return false;
-  const nextFav = !item.favorite;
-  await db.wardrobe_items.update(id, { favorite: nextFav, updatedAt: Date.now() });
-  return nextFav;
+  return db.transaction("rw", db.wardrobe_items, async () => {
+    const item = await db.wardrobe_items.get(id);
+    if (!item) throw new Error("Garment no longer exists");
+    const nextFav = !item.favorite;
+    await db.wardrobe_items.update(id, { favorite: nextFav, updatedAt: Date.now() });
+    return nextFav;
+  });
 }
 
 export async function toggleLaundryStatus(id: number): Promise<LaundryStatus> {
-  if (!isStorageAvailable()) return "clean";
-  const item = await db.wardrobe_items.get(id);
-  if (!item) return "clean";
-  const nextStatus: LaundryStatus =
-    item.laundryStatus === "in_wash" ? "clean" : "in_wash";
-  await db.wardrobe_items.update(id, {
-    laundryStatus: nextStatus,
-    updatedAt: Date.now(),
+  return db.transaction("rw", db.wardrobe_items, async () => {
+    const item = await db.wardrobe_items.get(id);
+    if (!item) throw new Error("Garment no longer exists");
+    const nextStatus: LaundryStatus =
+      item.laundryStatus === "in_wash" ? "clean" : "in_wash";
+    await db.wardrobe_items.update(id, {
+      laundryStatus: nextStatus,
+      updatedAt: Date.now(),
+    });
+    return nextStatus;
   });
-  return nextStatus;
 }
 
 export async function addWardrobeItem(
@@ -535,78 +539,78 @@ export async function addWardrobeItem(
  * without clearing or affecting any other wardrobe records.
  */
 export async function safeDeleteWardrobeItem(id: number): Promise<void> {
-  if (!isStorageAvailable()) return;
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+    // 1. Delete item from wardrobe_items
+    await db.wardrobe_items.delete(id);
 
-  // 1. Delete item from wardrobe_items
-  await db.wardrobe_items.delete(id);
+    // 2. Cascade cleanup in planned_slots: remove references
+    const allSlots = await db.planned_slots.toArray();
+    for (const slot of allSlots) {
+      if (!slot.id) continue;
+      let modified = false;
+      let topId = slot.topId;
+      let bottomId = slot.bottomId;
+      let footwearId = slot.footwearId;
+      let onePieceId = slot.onePieceId;
+      let outerwearId = slot.outerwearId;
+      let accessoryId = slot.accessoryId;
 
-  // 2. Cascade cleanup in planned_slots: remove references
-  const allSlots = await db.planned_slots.toArray();
-  for (const slot of allSlots) {
-    if (!slot.id) continue;
-    let modified = false;
-    let topId = slot.topId;
-    let bottomId = slot.bottomId;
-    let footwearId = slot.footwearId;
-    let onePieceId = slot.onePieceId;
-    let outerwearId = slot.outerwearId;
-    let accessoryId = slot.accessoryId;
+      if (topId === id) {
+        topId = undefined;
+        modified = true;
+      }
+      if (bottomId === id) {
+        bottomId = undefined;
+        modified = true;
+      }
+      if (footwearId === id) {
+        footwearId = undefined;
+        modified = true;
+      }
+      if (onePieceId === id) {
+        onePieceId = undefined;
+        modified = true;
+      }
+      if (outerwearId === id) {
+        outerwearId = undefined;
+        modified = true;
+      }
+      if (accessoryId === id) {
+        accessoryId = undefined;
+        modified = true;
+      }
 
-    if (topId === id) {
-      topId = undefined;
-      modified = true;
-    }
-    if (bottomId === id) {
-      bottomId = undefined;
-      modified = true;
-    }
-    if (footwearId === id) {
-      footwearId = undefined;
-      modified = true;
-    }
-    if (onePieceId === id) {
-      onePieceId = undefined;
-      modified = true;
-    }
-    if (outerwearId === id) {
-      outerwearId = undefined;
-      modified = true;
-    }
-    if (accessoryId === id) {
-      accessoryId = undefined;
-      modified = true;
+      const nextItemIds = (slot.itemIds || []).filter((itemId) => itemId !== id);
+      if (nextItemIds.length !== (slot.itemIds || []).length) {
+        modified = true;
+      }
+
+      if (modified) {
+        await db.planned_slots.update(slot.id, {
+          topId,
+          bottomId,
+          footwearId,
+          onePieceId,
+          outerwearId,
+          accessoryId,
+          itemIds: nextItemIds,
+          updatedAt: Date.now(),
+        });
+      }
     }
 
-    const nextItemIds = (slot.itemIds || []).filter((itemId) => itemId !== id);
-    if (nextItemIds.length !== (slot.itemIds || []).length) {
-      modified = true;
+    // 3. Cascade cleanup in outfits: remove references
+    const allOutfits = await db.outfits.toArray();
+    for (const outfit of allOutfits) {
+      if (!outfit.id) continue;
+      if (outfit.itemIds && outfit.itemIds.includes(id)) {
+        const nextIds = outfit.itemIds.filter((itemId) => itemId !== id);
+        await db.outfits.update(outfit.id, {
+          itemIds: nextIds,
+        });
+      }
     }
-
-    if (modified) {
-      await db.planned_slots.update(slot.id, {
-        topId,
-        bottomId,
-        footwearId,
-        onePieceId,
-        outerwearId,
-        accessoryId,
-        itemIds: nextItemIds,
-        updatedAt: Date.now(),
-      });
-    }
-  }
-
-  // 3. Cascade cleanup in outfits: remove references
-  const allOutfits = await db.outfits.toArray();
-  for (const outfit of allOutfits) {
-    if (!outfit.id) continue;
-    if (outfit.itemIds && outfit.itemIds.includes(id)) {
-      const nextIds = outfit.itemIds.filter((itemId) => itemId !== id);
-      await db.outfits.update(outfit.id, {
-        itemIds: nextIds,
-      });
-    }
-  }
+  });
 }
 
 export async function deleteWardrobeItem(id: number): Promise<void> {
@@ -629,34 +633,29 @@ export async function setPlanSlot(
   track: TrackType,
   itemIds: number[]
 ): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
-    const existing = await db.planned_slots
-      .where({ day, track })
-      .first();
+  if (itemIds.length > 3) throw new Error("Use setFullPlanOutfit for additional roles");
+  return setFullPlanOutfit(day, track, itemIds[0], itemIds[1], itemIds[2]);
+}
 
-    if (existing && existing.id) {
-      await db.planned_slots.update(existing.id, {
-        itemIds,
-        topId: itemIds[0],
-        bottomId: itemIds[1],
-        footwearId: itemIds[2],
-        updatedAt: Date.now(),
-      });
-    } else {
-      await db.planned_slots.add({
-        day,
-        track,
-        itemIds,
-        topId: itemIds[0],
-        bottomId: itemIds[1],
-        footwearId: itemIds[2],
-        updatedAt: Date.now(),
-      });
-    }
-  } catch (err) {
-    console.error("Error setting planned slot:", err);
+export const planGarmentRoles = { topId: "top", bottomId: "bottom", footwearId: "footwear", onePieceId: "one_piece", outerwearId: "outerwear", accessoryId: "accessory" } as const;
+
+async function checkGarments(ids: number[], roles?: Partial<Record<keyof typeof planGarmentRoles, number>>) {
+  if (new Set(ids).size !== ids.length) throw new Error("Choose a different garment for each role.");
+  const garments = await db.wardrobe_items.bulkGet(ids);
+  if (garments.some(item => !item)) throw new Error("A garment was deleted. Choose another piece.");
+  for (const key of Object.keys(planGarmentRoles) as (keyof typeof planGarmentRoles)[]) {
+    const id = roles?.[key];
+    const garment = id === undefined ? undefined : garments[ids.indexOf(id)];
+    if (garment && normalizeCategoryToRole(garment.category, garment.subCategory) !== planGarmentRoles[key]) throw new Error("A garment category changed. Choose a matching piece.");
   }
+}
+
+export async function saveLook(look: Omit<Outfit, "id">) {
+  return db.transaction("rw", db.wardrobe_items, db.outfits, async () => {
+    if (!look.itemIds.length) throw new Error("Choose a wardrobe garment first.");
+    await checkGarments(look.itemIds);
+    return db.outfits.add(look);
+  });
 }
 
 export type PlannerRole = "tops" | "bottoms" | "shoes" | "one_piece" | "outerwear";
@@ -667,8 +666,7 @@ export async function setPlanSlotPiece(
   slotRole: PlannerRole,
   itemId: number
 ): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
     const existing = await db.planned_slots.where({ day, track }).first();
     let topId = existing?.topId;
     let bottomId = existing?.bottomId;
@@ -692,10 +690,11 @@ export async function setPlanSlotPiece(
       outerwearId = itemId;
     }
 
-    const itemIds = [topId, bottomId, footwearId, onePieceId, outerwearId].filter(
+    const itemIds = [topId, bottomId, footwearId, onePieceId, outerwearId, existing?.accessoryId].filter(
       (id): id is number => typeof id === "number"
     );
 
+    await checkGarments(itemIds, { topId, bottomId, footwearId, onePieceId, outerwearId, accessoryId: existing?.accessoryId });
     if (existing && existing.id) {
       await db.planned_slots.update(existing.id, {
         topId,
@@ -704,6 +703,9 @@ export async function setPlanSlotPiece(
         onePieceId,
         outerwearId,
         itemIds,
+        isLocked: true,
+        harmonyScore: undefined,
+        reasoning: undefined,
         updatedAt: Date.now(),
       });
     } else {
@@ -716,12 +718,13 @@ export async function setPlanSlotPiece(
         onePieceId,
         outerwearId,
         itemIds,
+        isLocked: true,
+        harmonyScore: undefined,
+        reasoning: undefined,
         updatedAt: Date.now(),
       });
     }
-  } catch (err) {
-    console.error("Error setting plan slot piece:", err);
-  }
+  });
 }
 
 export async function setDayOccasion(
@@ -729,8 +732,7 @@ export async function setDayOccasion(
   track: TrackType,
   occasion: string
 ): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.planned_slots, async () => {
     const existing = await db.planned_slots.where({ day, track }).first();
     const isRest = occasion === "rest";
     if (existing && existing.id) {
@@ -749,9 +751,7 @@ export async function setDayOccasion(
         updatedAt: Date.now(),
       });
     }
-  } catch (err) {
-    console.error("Error setting day occasion:", err);
-  }
+  });
 }
 
 export async function setFullPlanOutfit(
@@ -768,51 +768,37 @@ export async function setFullPlanOutfit(
     accessoryId?: number;
     occasion?: string;
     isRestDay?: boolean;
+    isLocked?: boolean;
   }
 ): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
     const existing = await db.planned_slots.where({ day, track }).first();
-    const itemIds = [topId, bottomId, footwearId, extra?.onePieceId, extra?.outerwearId, extra?.accessoryId].filter(
-      (id): id is number => typeof id === "number"
-    );
-
-    if (existing && existing.id) {
-      await db.planned_slots.update(existing.id, {
-        topId,
-        bottomId,
-        footwearId,
-        onePieceId: extra?.onePieceId ?? existing.onePieceId,
-        outerwearId: extra?.outerwearId ?? existing.outerwearId,
-        accessoryId: extra?.accessoryId ?? existing.accessoryId,
-        occasion: extra?.occasion ?? existing.occasion,
-        isRestDay: extra?.isRestDay ?? existing.isRestDay ?? false,
-        itemIds,
-        harmonyScore: harmonyScore ?? existing.harmonyScore,
-        reasoning: reasoning ?? existing.reasoning,
-        updatedAt: Date.now(),
-      });
-    } else {
-      await db.planned_slots.add({
-        day,
-        track,
-        topId,
-        bottomId,
-        footwearId,
-        onePieceId: extra?.onePieceId,
-        outerwearId: extra?.outerwearId,
-        accessoryId: extra?.accessoryId,
-        occasion: extra?.occasion,
-        isRestDay: extra?.isRestDay ?? false,
-        itemIds,
-        harmonyScore,
-        reasoning,
-        updatedAt: Date.now(),
-      });
-    }
-  } catch (err) {
-    console.error("Error setting full plan outfit:", err);
-  }
+    // A full replacement owns every role. Omitted roles must be cleared.
+    const { onePieceId, outerwearId, accessoryId } = extra ?? {};
+    const roles = {
+      topId: onePieceId === undefined ? topId : undefined,
+      bottomId: onePieceId === undefined ? bottomId : undefined,
+      footwearId,
+      onePieceId,
+      outerwearId,
+      accessoryId,
+    };
+    const itemIds = Object.values(roles).filter((id): id is number => typeof id === "number");
+    await checkGarments(itemIds, roles);
+    await db.planned_slots.put({
+      ...existing,
+      day,
+      track,
+      ...roles,
+      itemIds,
+      occasion: extra?.occasion ?? existing?.occasion,
+      isRestDay: extra?.isRestDay ?? existing?.isRestDay ?? false,
+      isLocked: extra?.isLocked ?? true,
+      harmonyScore,
+      reasoning,
+      updatedAt: Date.now(),
+    });
+  });
 }
 
 export async function setDayRestStatus(
@@ -821,13 +807,12 @@ export async function setDayRestStatus(
   isRest: boolean,
   occasion?: string
 ): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.planned_slots, async () => {
     const existing = await db.planned_slots.where({ day, track }).first();
     if (existing && existing.id) {
       await db.planned_slots.update(existing.id, {
         isRestDay: isRest,
-        occasion: occasion ?? existing.occasion,
+        occasion: existing.occasion && existing.occasion !== "rest" ? existing.occasion : occasion ?? "casual",
         updatedAt: Date.now(),
       });
     } else {
@@ -836,13 +821,11 @@ export async function setDayRestStatus(
         track,
         itemIds: [],
         isRestDay: isRest,
-        occasion: occasion ?? "rest",
+        occasion: occasion ?? "casual",
         updatedAt: Date.now(),
       });
     }
-  } catch (err) {
-    console.error("Error setting day rest status:", err);
-  }
+  });
 }
 
 export async function resolvePlanSlotPieces(slot: PlanSlot): Promise<{
@@ -883,15 +866,12 @@ export async function resolvePlanSlotPieces(slot: PlanSlot): Promise<{
 }
 
 export async function clearPlanSlot(day: DayOfWeek, track: TrackType): Promise<void> {
-  if (!isStorageAvailable()) return;
-  try {
+  return db.transaction("rw", db.planned_slots, async () => {
     const existing = await db.planned_slots
       .where({ day, track })
       .first();
     if (existing && existing.id) {
       await db.planned_slots.delete(existing.id);
     }
-  } catch (err) {
-    console.error("Error clearing planned slot:", err);
-  }
+  });
 }

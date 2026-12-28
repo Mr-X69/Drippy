@@ -1,5 +1,6 @@
-import { WardrobeItem } from "./db";
-import { WeatherData } from "./weather";
+import { describeColor, type PaletteFamily } from "./colors";
+import type { WardrobeItem } from "./db";
+import type { WeatherData } from "./weather";
 
 export type OutfitOccasion =
   | "casual"
@@ -70,9 +71,15 @@ export interface OutfitRecommendationResult {
 /**
  * Normalizes user-entered category strings to canonical GarmentRole
  */
-export function normalizeCategoryToRole(category: string, subCategory?: string): GarmentRole {
+export function normalizeCategoryToRole(category: string, subCategory?: string): GarmentRole | "unknown" {
   const cat = (category || "").toLowerCase().trim();
   const sub = (subCategory || "").toLowerCase().trim();
+
+  const explicit: Record<string, GarmentRole> = {
+    tops: "top", top: "top", bottoms: "bottom", bottom: "bottom", shoes: "footwear",
+    footwear: "footwear", outerwear: "outerwear", accessories: "accessory", accessory: "accessory",
+  };
+  if (explicit[cat]) return explicit[cat];
 
   if (
     cat === "one-piece" ||
@@ -81,7 +88,7 @@ export function normalizeCategoryToRole(category: string, subCategory?: string):
     cat === "dresses" ||
     cat === "jumpsuit" ||
     cat === "jumpsuits" ||
-    sub.includes("dress")
+    /\b(dress|jumpsuit)\b/.test(sub) && !sub.includes("shirt")
   ) {
     return "one_piece";
   }
@@ -105,7 +112,8 @@ export function normalizeCategoryToRole(category: string, subCategory?: string):
   if (cat.includes("pant") || cat.includes("denim") || cat.includes("skirt")) return "bottom";
   if (cat.includes("boot") || cat.includes("shoe")) return "footwear";
   if (cat.includes("coat") || cat.includes("jacket")) return "outerwear";
-  return "top";
+  if (/shirt|tee|blouse|sweater|hoodie|tank|polo/.test(cat)) return "top";
+  return "unknown";
 }
 
 /**
@@ -117,6 +125,9 @@ export function getGarmentFormality(item: WardrobeItem): FormalityLevel {
   const tags = (item.tags || []).map((t) => t.toLowerCase());
   const sub = (item.subCategory || "").toLowerCase();
   const name = (item.name || "").toLowerCase();
+
+  const explicit = item.formality?.toLowerCase().trim().replace(/[ -]/g, "_");
+  if (explicit === "activewear" || explicit === "casual" || explicit === "smart_casual" || explicit === "formal") return explicit;
 
   const isActive =
     tags.some((t) => t === "gym" || t === "activewear" || t === "athletic" || t === "training" || t === "running") ||
@@ -159,44 +170,11 @@ export function getGarmentFormality(item: WardrobeItem): FormalityLevel {
 /**
  * Color Family Classification for Deterministic Harmony
  */
-export type ColorFamily =
-  | "black"
-  | "white"
-  | "grey"
-  | "earth_beige"
-  | "navy_blue"
-  | "forest_green"
-  | "warm_accent"
-  | "cool_accent";
+export type ColorFamily = PaletteFamily | "unknown" | "warm_accent" | "cool_accent";
 
-export function mapColorToFamily(colorStr?: string): ColorFamily {
-  if (!colorStr) return "grey";
-  const str = colorStr.toLowerCase().trim();
-
-  // Common editorial hexes
-  if (["#000000", "#111111", "#1a1a1a", "#222222", "#333333"].includes(str) || str.includes("black") || str.includes("pitch")) {
-    return "black";
-  }
-  if (["#ffffff", "#f9f8f6", "#faf9f5", "#f0ede6"].includes(str) || str.includes("white") || str.includes("alabaster") || str.includes("ivory") || str.includes("cream")) {
-    return "white";
-  }
-  if (["#efece6", "#e2d9c8", "#eae7e1", "#c4b5a0"].includes(str) || str.includes("ecru") || str.includes("beige") || str.includes("sand") || str.includes("khaki") || str.includes("tan") || str.includes("camel") || str.includes("brown")) {
-    return "earth_beige";
-  }
-  if (["#2d3a2f", "#3a4d39", "#4f6352"].includes(str) || str.includes("forest") || str.includes("olive") || str.includes("green") || str.includes("sage")) {
-    return "forest_green";
-  }
-  if (["#2b3a42", "#4a6b82", "#1d2a44", "#000080", "#0000ff", "#1e3a8a"].includes(str) || str.includes("navy") || str.includes("denim") || str.includes("cobalt") || str.includes("blue")) {
-    return "navy_blue";
-  }
-  if (["#a8a8a8", "#8c887b", "#777777", "#808080"].includes(str) || str.includes("grey") || str.includes("gray") || str.includes("slate") || str.includes("charcoal")) {
-    return "grey";
-  }
-  if (["#e6c641", "#c0392b", "#d35400"].includes(str) || str.includes("mustard") || str.includes("yellow") || str.includes("crimson") || str.includes("red") || str.includes("orange") || str.includes("rust") || str.includes("terracotta")) {
-    return "warm_accent";
-  }
-
-  return "earth_beige";
+export function mapColorToFamily(value?: string): ColorFamily {
+  if (value?.toLowerCase() === "#f5f5dc") return "earth_beige"; // legacy beige swatch
+  return describeColor(value)?.family ?? "unknown";
 }
 
 /**
@@ -291,7 +269,7 @@ export function evaluateFormalityMatch(
     return {
       score: 35,
       isValid: true,
-      reasoning: "High-mobility, breathable performance activewear optimized for training.",
+      reasoning: "All selected pieces are classified as activewear.",
     };
   }
 
@@ -307,7 +285,11 @@ export function evaluateFormalityMatch(
     };
   }
 
-  if (occasion === "work") {
+  if (occasion === "formal" && (hasActivewear || !hasFormal)) {
+    return { score: 0, isValid: false, reasoning: "Formality conflict: choose tailored formal pieces." };
+  }
+
+  if (occasion === "work" || occasion === "formal") {
     if (hasActivewear) {
       return {
         score: 5,
@@ -319,7 +301,7 @@ export function evaluateFormalityMatch(
     return {
       score: Math.min(35, 25 + formalBonus),
       isValid: true,
-      reasoning: "Smart architectural tailoring with crisp, professional presence.",
+      reasoning: "Selected pieces meet the occasion’s formality constraints.",
     };
   }
 
@@ -334,7 +316,7 @@ export function evaluateFormalityMatch(
     return {
       score: 33,
       isValid: true,
-      reasoning: "Relaxed campus silhouette prioritizing ease of movement and tactile comfort.",
+      reasoning: "Selected pieces fit a campus occasion.",
     };
   }
 
@@ -349,7 +331,7 @@ export function evaluateFormalityMatch(
     return {
       score: 32,
       isValid: true,
-      reasoning: "Elevated evening mood with refined proportions and understated luxury.",
+      reasoning: "Selected pieces meet the dinner formality rules.",
     };
   }
 
@@ -357,7 +339,7 @@ export function evaluateFormalityMatch(
   return {
     score: 30,
     isValid: true,
-    reasoning: "Effortless casual coordination tailored for comfortable daily rotation.",
+    reasoning: "Selected pieces fit a casual occasion.",
   };
 }
 
@@ -371,7 +353,7 @@ export function evaluateWeatherSuitability(
   if (!weather) {
     return {
       score: 15,
-      reasoning: "Weather context unconfigured; Timeless seasonal balance applied.",
+      reasoning: "Weather context unconfigured; Timeless seasonal balance is unverified.",
     };
   }
 
@@ -402,7 +384,7 @@ export function evaluateWeatherSuitability(
       notes.push(`Heavy outerwear penalised in warm heat (${temp}°C).`);
     } else {
       score += 2;
-      notes.push(`Lightweight & breathable construction suited for warm climate (${temp}°C).`);
+      notes.push(`Lightweight & breathable fabrics are useful in warm conditions (${temp}°C).`);
     }
   } else if (temp < 16) {
     // Cold weather (< 16°C)
@@ -412,18 +394,18 @@ export function evaluateWeatherSuitability(
     }
     if (hasOuterwear || hasHeavyLayer) {
       score += 2;
-      notes.push(`Protective thermal layering suited for cool conditions (${temp}°C).`);
+      notes.push(`An extra layer is useful in cool conditions (${temp}°C).`);
     } else {
-      notes.push(`Light layering for ${temp}°C; outerwear recommended if evening cools.`);
+      notes.push(`At ${temp}°C, consider adding an outer layer.`);
     }
   } else {
-    notes.push(`Versatile medium-weight layer ideal for temperate ${temp}°C conditions.`);
+    notes.push(`Temperate conditions at ${temp}°C.`);
   }
 
   if (isRaining) {
     if (hasOuterwear) {
       score += 2;
-      notes.push("Weather-resistant layer provides shelter against precipitation.");
+      notes.push("Includes outerwear for rain; check its water resistance.");
     } else {
       notes.push("Rainy weather detected; consider carrying an umbrella or water-resistant layer.");
     }
@@ -439,7 +421,41 @@ export function evaluateWeatherSuitability(
  * Deterministic Single Outfit Generator
  * Evaluates candidate pieces from the inventory, scores combinations, and returns the highest-scoring match.
  */
-export function generateDeterministicOutfit(options: {
+
+export type RecommendationMode = "everyday" | "creative";
+
+function scorePalette(colors: NonNullable<ReturnType<typeof describeColor>>[], mode: RecommendationMode) {
+  if (colors.length < 2) return { score: 16, reasoning: "Too few recorded colors for a palette comparison." };
+  const accents = colors.filter(c => !c.neutral && c.hue !== null);
+  const contrast = Math.max(...colors.map(c => c.lightness)) - Math.min(...colors.map(c => c.lightness));
+  const angles = accents.flatMap((a, i) => accents.slice(i + 1).map(b => {
+    const d = Math.abs(a.hue! - b.hue!);
+    return Math.min(d, 360 - d);
+  }));
+  const span = Math.max(0, ...angles);
+  const relationship = accents.length === 0 ? "neutral palette" : accents.length === 1 ? "neutral balance with one accent"
+    : span < 18 ? "monochromatic hues" : span < 60 ? "analogous hues"
+    : span >= 158 ? "complementary contrast" : span >= 135 ? "near-complementary contrast" : "mixed hues";
+  const split = angles.filter(d => d >= 125 && d <= 168).length >= 2 && angles.some(d => d >= 30 && d <= 85);
+  const tendencies = new Set(accents.map(c => c.tendency));
+  const temperatureContrast = tendencies.has("warm") && tendencies.has("cool");
+  const boldCount = accents.filter(c => c.chroma >= 0.14).length;
+  const creative = mode === "creative";
+  const hueBonus = creative ? (span >= 125 || split ? 9 : span >= 22 ? 6 : 1)
+    : accents.length <= 1 || span < 60 ? 9 : colors.some(c => c.neutral) ? 6 : 2;
+  const contrastBonus = Math.min(5, Math.round(contrast * (creative ? 9 : 8)));
+  return {
+    score: Math.min(35, 20 + hueBonus + contrastBonus + (creative && temperatureContrast || !creative && !temperatureContrast ? 1 : 0) - (boldCount >= 3 && !creative ? 4 : 0)),
+    reasoning: `The recorded colors give ${split ? "split-complementary contrast" : relationship} with ${contrast > 0.4 ? "strong" : "subtle"} light–dark contrast.${temperatureContrast ? " Warm and cool tones alternate." : ""}`,
+  };
+}
+
+function isAvailable(item: WardrobeItem) {
+  return Number.isSafeInteger(item.id) && item.id! > 0 && item.laundryStatus !== "in_wash"
+    && !(item as WardrobeItem & { inLaundry?: boolean }).inLaundry;
+}
+
+type OutfitOptions = {
   inventory: WardrobeItem[];
   occasion?: OutfitOccasion;
   weather?: WeatherData | null;
@@ -447,357 +463,159 @@ export function generateDeterministicOutfit(options: {
   requiredItemIds?: number[];
   allowedRoles?: GarmentRole[];
   preferAlternativeStructures?: boolean;
-}): OutfitRecommendationResult {
-  const { inventory, occasion = "casual", weather = null, preferAlternativeStructures = false } = options;
-  const anchorItemId = options.anchorItemId ?? options.requiredItemIds?.[0];
+  mode?: RecommendationMode;
+  previousOutfits?: number[][];
+  avoidRepeatCore?: boolean;
+  replaceOutfit?: number[];
+};
 
-  if (inventory.length === 0) {
-    return {
-      success: false,
-      error: "Your wardrobe is empty. Add garments to generate outfits.",
-      reasonCode: "EMPTY_INVENTORY",
-    };
+export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecommendationResult {
+  const { inventory, occasion = "casual", weather = null, mode = "everyday", previousOutfits = [] } = options;
+  const fail = (reasonCode: OutfitRecommendationResult["reasonCode"], error: string) => ({ success: false, reasonCode, error });
+  if (occasion === "rest") return fail("NO_VALID_COMBINATIONS", "Choose an occasion to plan an outfit for this rest day.");
+  if (!inventory.length) return fail("EMPTY_INVENTORY", "Your wardrobe is empty.");
+  const clean = inventory.filter(isAvailable);
+  if (!clean.length) return fail("INSUFFICIENT_CLEAN_ITEMS", "No clean wardrobe pieces available.");
+  const roleOf = (p: WardrobeItem) => normalizeCategoryToRole(p.category, p.subCategory);
+  const required = new Set(options.requiredItemIds);
+  if (options.anchorItemId !== undefined) required.add(options.anchorItemId);
+  const locked = new Map<GarmentRole, WardrobeItem>();
+  for (const id of required) {
+    const item = clean.find(piece => piece.id === id);
+    const role = item ? roleOf(item) : "unknown";
+    if (!item || role === "unknown" || locked.has(role)) return fail("NO_VALID_COMBINATIONS", "A required piece is unavailable or conflicts with another locked role.");
+    locked.set(role, item);
   }
-
-  // Filter to clean items only
-  const cleanItems = inventory.filter(
-    (item) => item.laundryStatus !== "in_wash" && (item as unknown as { inLaundry?: boolean }).inLaundry !== true
-  );
-
-  if (cleanItems.length === 0) {
-    return {
-      success: false,
-      error: "Your wardrobe contains no clean garments. Wash garments or add new pieces to generate outfits.",
-      reasonCode: "INSUFFICIENT_CLEAN_ITEMS",
-    };
+  const counts = new Map<number, number>();
+  const signature = (ids: number[]) => [...ids].sort((a,b) => a-b).join(",");
+  const seen = new Set(previousOutfits.map(signature));
+  const replaced = options.replaceOutfit?.length ? signature(options.replaceOutfit) : undefined;
+  for (const id of previousOutfits.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const useCount = (p: WardrobeItem) => counts.get(p.id!) ?? 0;
+  const pools = new Map<GarmentRole, WardrobeItem[]>();
+  for (const p of clean) {
+    const role = roleOf(p);
+    if (role === "unknown") continue;
+    if (options.allowedRoles && !options.allowedRoles.includes(role)) continue;
+    if (occasion === "gym" && getGarmentFormality(p) !== "activewear") continue;
+    if (["dinner", "formal", "work"].includes(occasion) && getGarmentFormality(p) === "activewear") continue;
+    if (locked.has(role) && locked.get(role)?.id !== p.id) continue;
+    const list = pools.get(role) ?? [];
+    list.push(p);
+    pools.set(role, list);
   }
-
-  // Segment inventory by role
-  const categorized: Record<GarmentRole, WardrobeItem[]> = {
-    top: [],
-    bottom: [],
-    footwear: [],
-    one_piece: [],
-    outerwear: [],
-    accessory: [],
+  // Keep uncommon colors and low-use pieces represented before scoring combinations.
+  for (const [role, list] of pools) {
+    const formalPriority = (p: WardrobeItem) => Number(occasion === "formal" && getGarmentFormality(p) === "formal");
+    list.sort((a,b) => formalPriority(b)-formalPriority(a) || useCount(a)-useCount(b) || Number(b.favorite)-Number(a.favorite) || a.id!-b.id!);
+    if (list.length <= 8) continue;
+    const byColor = new Map<string, WardrobeItem>();
+    for (const item of list) if (!byColor.has(item.color)) byColor.set(item.color, item);
+    pools.set(role, [...new Set([...byColor.values(), ...list])].slice(0,8));
+  }
+  const pool = (role: GarmentRole) => pools.get(role) ?? [];
+  const hasBase = pool("one_piece").length || (pool("top").length && pool("bottom").length);
+  if (!hasBase) return fail(occasion === "gym" ? "NO_ACTIVEWEAR_FOR_GYM" : "MISSING_TOPS_OR_BOTTOMS", "Insufficient wardrobe pieces. Add a compatible top and bottom, or a one-piece garment.");
+  const shoes = pool("footwear");
+  if (occasion === "gym" && !shoes.length) return fail("NO_ACTIVEWEAR_FOR_GYM", "Add clean activewear footwear for training.");
+  const footwearInLaundry = inventory.some(p => roleOf(p) === "footwear" && !isAvailable(p));
+  const missingReason = footwearInLaundry ? "in_laundry" : "absent";
+  const missingExplanation = footwearInLaundry ? "Footwear is in laundry." : "No compatible footwear available.";
+  const cache = new Map(clean.map(p => [p.id, [describeColor(p.color), describeColor(p.secondaryColor)].filter(c => c != null)]));
+  const features = new Map(clean.map(item => {
+    const text = [item.name, item.subCategory, ...item.tags].join(" ").toLowerCase();
+    return [item.id, {
+      relaxed: /oversized|boxy|wide.leg|relaxed/.test(text),
+      slim: /slim|fitted|tapered/.test(text),
+      pattern: item.pattern?.trim().toLowerCase(),
+      texture: /cable.knit|corduroy|ribbed|suede|velvet/.test(text),
+    }];
+  }));
+  let best: CuratedOutfit | undefined;
+  let highest = -Infinity;
+  const consider = (base: WardrobeItem[], shoe: WardrobeItem | undefined, includeOptional: boolean) => {
+    const items = [...base, ...(shoe ? [shoe] : [])];
+    for (const role of ["outerwear", "accessory"] as const) {
+      const desired = locked.has(role) || includeOptional && (role === "outerwear" ? Boolean(weather && weather.temperature < 16) : mode === "creative");
+      if (desired && pool(role)[0]) items.push(pool(role)[0]);
+    }
+    const ids = items.map(p => p.id!);
+    if (new Set(ids).size !== ids.length || [...required].some(id => !ids.includes(id))) return;
+    const formality = evaluateFormalityMatch(items, occasion);
+    if (!formality.isValid) return;
+    const colors = items.flatMap(p => cache.get(p.id) ?? []);
+    const color = scorePalette(colors, mode);
+    const conditions = evaluateWeatherSuitability(items, weather);
+    const favorite = Math.min(10, items.filter(p => p.favorite).length * 4);
+    const known = items.map(p => features.get(p.id)!);
+    const patterns = new Set(known.map(f => f.pattern).filter(p => p && !["solid","plain","unknown"].includes(p)));
+    const balancedFit = base.length === 2 && (features.get(base[0].id)!.relaxed && features.get(base[1].id)!.slim
+      || features.get(base[0].id)!.slim && features.get(base[1].id)!.relaxed);
+    const seasonal = weather && items.some(p => p.season.some(s => s.toLowerCase() === (weather.temperature < 12 ? "winter" : weather.temperature > 25 ? "summer" : "")));
+    const details = balancedFit ? "A fitted piece balances the relaxed cut." : "";
+    const bonusScore = Math.min(10, Math.max(0, favorite + (balancedFit ? 3 : 0) + (seasonal ? 2 : 0)
+      + (mode === "creative" && known.some(f => f.texture) ? 2 : 0) - (mode === "everyday" && patterns.size > 1 ? 3 : 0)));
+    const score = color.score + formality.score + conditions.score + bonusScore;
+    const pieces = items.map(item => ({ role: roleOf(item) as GarmentRole, item }));
+    const onePiece = pieces.find(p => p.role === "one_piece")?.item;
+    const optionalBonus = mode === "creative" && pieces.some(p => p.role === "accessory") ? 1 : 0;
+    const repetitionIds = options.avoidRepeatCore ? [...base, ...(shoe ? [shoe] : [])].map(p => p.id!) : ids;
+    const key = signature(repetitionIds);
+    const rank = score + optionalBonus - (seen.has(key) ? 250 : 0) - (key === replaced ? 120 : 0)
+      - 3 * items.reduce((sum,p) => sum + useCount(p),0) / items.length
+      + (onePiece && options.preferAlternativeStructures ? 2 : 0);
+    if (rank <= highest) return;
+    highest = rank;
+    const outerwear = pieces.find(p => p.role === "outerwear")?.item;
+    best = {
+      pieces, top: onePiece ? undefined : base[0], bottom: onePiece ? undefined : base[1],
+      onePiece, footwear: shoe, outerwear, accessory: pieces.find(p => p.role === "accessory")?.item,
+      occasion, structure: onePiece ? "one_piece" : !shoe ? "partial_top_bottom" : outerwear ? "layered" : "standard",
+      harmonyScore: score / 10, harmonyPercentage: score,
+      breakdown: { colorScore: color.score, formalityScore: formality.score, weatherScore: conditions.score, bonusScore },
+      reasoning: [color.reasoning,formality.reasoning,conditions.reasoning,details,!shoe && missingExplanation].filter(Boolean).join(" "),
+      isPartial: !shoe, missingCategory: !shoe ? "footwear" : undefined,
+      missingReason: !shoe ? missingReason : undefined, missingExplanation: !shoe ? missingExplanation : undefined,
+    };
   };
-
-  cleanItems.forEach((item) => {
-    const role = normalizeCategoryToRole(item.category, item.subCategory);
-    categorized[role].push(item);
-  });
-
-  // Check if anchor item is requested
-  const anchorItem = anchorItemId ? cleanItems.find((i) => i.id === anchorItemId) : undefined;
-  const anchorRole = anchorItem ? normalizeCategoryToRole(anchorItem.category, anchorItem.subCategory) : undefined;
-
-  // If occasion is gym, filter pools to activewear
-  if (occasion === "gym") {
-    const filterActive = (list: WardrobeItem[]) => list.filter((item) => getGarmentFormality(item) === "activewear");
-    const activeTops = filterActive(categorized.top);
-    const activeBottoms = filterActive(categorized.bottom);
-    const activeShoes = filterActive(categorized.footwear);
-
-    if (activeTops.length === 0 || activeBottoms.length === 0 || activeShoes.length === 0) {
-      return {
-        success: false,
-        error: "Missing activewear pieces for Gym fit. At least one athletic top, bottom, and footwear are required.",
-        reasonCode: "NO_ACTIVEWEAR_FOR_GYM",
-      };
-    }
-  }
-
-  // Determine possible outfit structures
-  const hasOnePiece = categorized.one_piece.length > 0;
-  const hasTopBottom = categorized.top.length > 0 && categorized.bottom.length > 0;
-  const hasFootwear = categorized.footwear.length > 0;
-
-  const totalFootwearInInventory = inventory.filter(
-    (item) => normalizeCategoryToRole(item.category, item.subCategory) === "footwear"
-  ).length;
-
-  const missingFootwearReason: "absent" | "in_laundry" =
-    totalFootwearInInventory > 0 ? "in_laundry" : "absent";
-
-  const missingFootwearExplanation =
-    missingFootwearReason === "in_laundry"
-      ? "All footwear pieces are currently in laundry. Paired top & bottom without shoes."
-      : "No footwear cataloged in your wardrobe yet. Paired top & bottom without shoes.";
-
-  // If no footwear and no tops/bottoms or one-piece, return actionable error
-  if (!hasFootwear && !hasTopBottom && !hasOnePiece) {
-    return {
-      success: false,
-      error:
-        missingFootwearReason === "in_laundry"
-          ? "All footwear is in laundry, and you are missing matching tops or bottoms."
-          : "Your wardrobe lacks matching tops and bottoms to assemble an outfit.",
-      reasonCode: "MISSING_TOPS_OR_BOTTOMS",
-    };
-  }
-
-  if (!hasOnePiece && !hasTopBottom) {
-    return {
-      success: false,
-      error: "Insufficient wardrobe pieces: requires at least a clean top and bottom, or a one-piece dress.",
-      reasonCode: "MISSING_TOPS_OR_BOTTOMS",
-    };
-  }
-
-  // Generate candidate combinations
-  interface CandidateOutfit {
-    structure: "standard" | "one_piece" | "layered" | "partial_top_bottom";
-    pieces: OutfitPieceAssignment[];
-    top?: WardrobeItem;
-    bottom?: WardrobeItem;
-    footwear?: WardrobeItem;
-    onePiece?: WardrobeItem;
-    outerwear?: WardrobeItem;
-    accessory?: WardrobeItem;
-  }
-
-  const candidates: CandidateOutfit[] = [];
-
-  // 1. One-piece candidate structures
-  if (hasOnePiece && (!anchorRole || anchorRole === "one_piece" || anchorRole === "footwear")) {
-    const onePieces = anchorRole === "one_piece" && anchorItem ? [anchorItem] : categorized.one_piece;
-    const shoes = anchorRole === "footwear" && anchorItem ? [anchorItem] : categorized.footwear;
-
-    if (shoes.length > 0) {
-      onePieces.forEach((dress) => {
-        shoes.forEach((shoe) => {
-          candidates.push({
-            structure: "one_piece",
-            onePiece: dress,
-            footwear: shoe,
-            pieces: [
-              { role: "one_piece", item: dress },
-              { role: "footwear", item: shoe },
-            ],
-          });
-        });
-      });
-    } else {
-      // Partial one-piece without footwear
-      onePieces.forEach((dress) => {
-        candidates.push({
-          structure: "partial_top_bottom",
-          onePiece: dress,
-          pieces: [{ role: "one_piece", item: dress }],
-        });
-      });
-    }
-  }
-
-  // 2. Standard 3-piece candidate structures (Top + Bottom + Footwear) OR Partial (Top + Bottom)
-  if (hasTopBottom && (!anchorRole || anchorRole === "top" || anchorRole === "bottom" || anchorRole === "footwear")) {
-    let tops = categorized.top;
-    let bottoms = categorized.bottom;
-    let shoes = categorized.footwear;
-
-    if (anchorRole === "top" && anchorItem) tops = [anchorItem];
-    if (anchorRole === "bottom" && anchorItem) bottoms = [anchorItem];
-    if (anchorRole === "footwear" && anchorItem) shoes = [anchorItem];
-
-    // If gym occasion, restrict candidates to activewear
-    if (occasion === "gym") {
-      tops = tops.filter((t) => getGarmentFormality(t) === "activewear");
-      bottoms = bottoms.filter((b) => getGarmentFormality(b) === "activewear");
-      shoes = shoes.filter((s) => getGarmentFormality(s) === "activewear");
-    }
-
-    if (shoes.length > 0) {
-      tops.forEach((top) => {
-        bottoms.forEach((bottom) => {
-          shoes.forEach((shoe) => {
-            candidates.push({
-              structure: "standard",
-              top,
-              bottom,
-              footwear: shoe,
-              pieces: [
-                { role: "top", item: top },
-                { role: "bottom", item: bottom },
-                { role: "footwear", item: shoe },
-              ],
-            });
-          });
-        });
-      });
-    } else {
-      // Allow partial outfit when footwear is missing: Top + Bottom paired together
-      tops.forEach((top) => {
-        bottoms.forEach((bottom) => {
-          candidates.push({
-            structure: "partial_top_bottom",
-            top,
-            bottom,
-            pieces: [
-              { role: "top", item: top },
-              { role: "bottom", item: bottom },
-            ],
-          });
-        });
-      });
-    }
-  }
-
-  if (candidates.length === 0) {
-    return {
-      success: false,
-      error: "Could not assemble an outfit matching the requested anchor item or occasion constraints.",
-      reasonCode: "NO_VALID_COMBINATIONS",
-    };
-  }
-
-  // Score each candidate outfit
-  let bestCandidate: CuratedOutfit | null = null;
-  let highestScore = -1;
-
-  for (const candidate of candidates) {
-    const pieceItems = candidate.pieces.map((p) => p.item);
-    const colorFamilies = pieceItems.map((p) => mapColorToFamily(p.color));
-
-    const colorEval = evaluateColorHarmony(colorFamilies);
-    const formalityEval = evaluateFormalityMatch(pieceItems, occasion);
-    const weatherEval = evaluateWeatherSuitability(pieceItems, weather);
-
-    // Reject invalid formality/activewear mismatches
-    if (!formalityEval.isValid) continue;
-
-    // Bonus score for user favorites (0 to 10)
-    const favoriteCount = pieceItems.filter((p) => p.favorite).length;
-    const bonusScore = Math.min(10, favoriteCount * 4);
-    const alternativeBonus = preferAlternativeStructures && candidate.structure === "one_piece" ? 2 : 0;
-
-    const totalRaw = colorEval.score + formalityEval.score + weatherEval.score + bonusScore + alternativeBonus; // max 100
-    const scaledScore = Math.round((totalRaw / 10) * 10) / 10; // 0.0 to 10.0 scale
-
-    if (scaledScore > highestScore) {
-      highestScore = scaledScore;
-
-      const combinedReasoning = `${colorEval.reasoning} ${formalityEval.reasoning} ${weatherEval.reasoning}`.trim();
-      const isPartial = candidate.structure === "partial_top_bottom" || !candidate.footwear;
-
-      bestCandidate = {
-        structure: candidate.structure,
-        occasion,
-        pieces: candidate.pieces,
-        top: candidate.top,
-        bottom: candidate.bottom,
-        footwear: candidate.footwear,
-        onePiece: candidate.onePiece,
-        harmonyScore: scaledScore,
-        harmonyPercentage: Math.min(100, Math.round(totalRaw)),
-        breakdown: {
-          colorScore: colorEval.score,
-          formalityScore: formalityEval.score,
-          weatherScore: weatherEval.score,
-          bonusScore,
-        },
-        reasoning: isPartial
-          ? `${combinedReasoning} (${missingFootwearExplanation})`
-          : combinedReasoning,
-        isPartial,
-        missingCategory: isPartial ? "footwear" : undefined,
-        missingReason: isPartial ? missingFootwearReason : undefined,
-        missingExplanation: isPartial ? missingFootwearExplanation : undefined,
-      };
-    }
-  }
-
-  if (!bestCandidate) {
-    return {
-      success: false,
-      error: "No compatible outfit combination satisfied formality and color harmony rules.",
-      reasonCode: "NO_VALID_COMBINATIONS",
-    };
-  }
-
-  return {
-    success: true,
-    outfit: bestCandidate,
-    isPartial: bestCandidate.isPartial,
-    reasonCode: bestCandidate.isPartial ? "PARTIAL_OUTFIT" : undefined,
-    missingCategory: bestCandidate.missingCategory,
-    missingReason: bestCandidate.missingReason,
+  const tryBase = (base: WardrobeItem[], shoe?: WardrobeItem) => {
+    consider(base, shoe, false);
+    if ((weather && weather.temperature < 16 && pool("outerwear").length) || (mode === "creative" && pool("accessory").length)) consider(base, shoe, true);
   };
+  for (const shoe of shoes.length ? shoes : [undefined]) {
+    for (const dress of pool("one_piece")) tryBase([dress],shoe);
+    for (const top of pool("top")) for (const bottom of pool("bottom")) tryBase([top,bottom],shoe);
+  }
+  const outfit = best as CuratedOutfit | undefined;
+  if (!outfit) return fail("NO_VALID_COMBINATIONS", "No compatible outfit satisfies the selected constraints.");
+  const validation = validateOutfitAgainstInventory(outfit, inventory, occasion);
+  if (!validation.isValid) return fail("NO_VALID_COMBINATIONS", validation.error ?? "Invalid outfit.");
+  return { success: true, outfit, isPartial: outfit.isPartial, reasonCode: outfit.isPartial ? "PARTIAL_OUTFIT" : undefined,
+    missingCategory: outfit.missingCategory, missingReason: outfit.missingReason };
 }
 
-/**
- * Validates a returned outfit against the inventory to guarantee zero hallucinated IDs,
- * role adherence, and clean status.
- */
-export function validateOutfitAgainstInventory(
-  outfit: {
-    topId?: number;
-    bottomId?: number;
-    footwearId?: number;
-    onePieceId?: number;
-    top?: WardrobeItem;
-    bottom?: WardrobeItem;
-    footwear?: WardrobeItem;
-    onePiece?: WardrobeItem;
-  },
-  inventory: WardrobeItem[],
-  occasion: OutfitOccasion = "casual"
-): { isValid: boolean; error?: string; errors: string[]; verifiedItems?: WardrobeItem[] } {
-  const topId = outfit.topId ?? outfit.top?.id;
-  const bottomId = outfit.bottomId ?? outfit.bottom?.id;
-  const footwearId = outfit.footwearId ?? outfit.footwear?.id;
-  const onePieceId = outfit.onePieceId ?? outfit.onePiece?.id;
+type ValidationInput = Partial<Pick<CuratedOutfit,"top"|"bottom"|"footwear"|"onePiece"|"outerwear"|"accessory"|"isPartial">>
+  & Partial<Record<"topId"|"bottomId"|"footwearId"|"onePieceId"|"outerwearId"|"accessoryId", number>>;
 
-  const itemsById = new Map<number, WardrobeItem>();
-  inventory.forEach((i) => {
-    if (typeof i.id === "number") itemsById.set(i.id, i);
-  });
-
+export function validateOutfitAgainstInventory(outfit: ValidationInput, inventory: WardrobeItem[], occasion: OutfitOccasion = "casual"):
+  { isValid: boolean; error?: string; errors: string[]; verifiedItems?: WardrobeItem[] } {
+  const roles = { top:"top", bottom:"bottom", footwear:"footwear", onePiece:"one_piece", outerwear:"outerwear", accessory:"accessory" } as const;
   const verified: WardrobeItem[] = [];
-
-  // Check One-Piece structure
-  if (onePieceId) {
-    const dress = itemsById.get(onePieceId);
-    if (!dress) return { isValid: false, error: `Dress ID ${onePieceId} does not exist in inventory.`, errors: [`Dress ID ${onePieceId} does not exist.`] };
-    if (dress.laundryStatus === "in_wash") return { isValid: false, error: `Dress '${dress.name}' is in laundry.`, errors: ["Dress is in laundry."] };
-    verified.push(dress);
-
-    if (!footwearId) return { isValid: false, error: "One-piece outfit requires footwearId.", errors: ["One-piece outfit requires footwearId."] };
-    const shoe = itemsById.get(footwearId);
-    if (!shoe) return { isValid: false, error: `Footwear ID ${footwearId} does not exist in inventory.`, errors: [`Footwear ID ${footwearId} does not exist.`] };
-    if (shoe.laundryStatus === "in_wash") return { isValid: false, error: `Shoe '${shoe.name}' is in laundry.`, errors: ["Shoe is in laundry."] };
-    verified.push(shoe);
-
-    return { isValid: true, errors: [], verifiedItems: verified };
+  const used = new Set<number>();
+  const assigned = new Set<GarmentRole>();
+  const failure = (error: string) => ({ isValid:false, error, errors:[error] });
+  for (const key of Object.keys(roles) as (keyof typeof roles)[]) {
+    const id = outfit[`${key}Id`] ?? outfit[key]?.id;
+    if (id === undefined) continue;
+    const p = inventory.find(item => item.id === id);
+    if (!p || !isAvailable(p) || used.has(id) || normalizeCategoryToRole(p.category,p.subCategory) !== roles[key])
+      return failure(`Invalid or unavailable ${roles[key]} garment.`);
+    used.add(id);
+    assigned.add(roles[key]);
+    verified.push(p);
   }
-
-  // Check 3-piece structure
-  if (!topId || !bottomId || !footwearId) {
-    return { isValid: false, error: "Standard outfit requires topId, bottomId, and footwearId.", errors: ["Missing required outfit pieces."] };
-  }
-
-  const top = itemsById.get(topId);
-  if (!top) return { isValid: false, error: `Top ID ${topId} does not exist in inventory.`, errors: [`Top ID ${topId} does not exist.`] };
-  if (top.laundryStatus === "in_wash") return { isValid: false, error: `Top '${top.name}' is in laundry.`, errors: ["Top is in laundry."] };
-
-  const bottom = itemsById.get(bottomId);
-  if (!bottom) return { isValid: false, error: `Bottom ID ${bottomId} does not exist in inventory.`, errors: [`Bottom ID ${bottomId} does not exist.`] };
-  if (bottom.laundryStatus === "in_wash") return { isValid: false, error: `Bottom '${bottom.name}' is in laundry.`, errors: ["Bottom is in laundry."] };
-
-  const shoe = itemsById.get(footwearId);
-  if (!shoe) return { isValid: false, error: `Footwear ID ${footwearId} does not exist in inventory.`, errors: [`Footwear ID ${footwearId} does not exist.`] };
-  if (shoe.laundryStatus === "in_wash") return { isValid: false, error: `Footwear '${shoe.name}' is in laundry.`, errors: ["Footwear is in laundry."] };
-
-  // Check duplicate ID usage
-  if (topId === bottomId || topId === footwearId || bottomId === footwearId) {
-    return { isValid: false, error: "Duplicate item IDs assigned to multiple roles in the same outfit.", errors: ["Duplicate item IDs in outfit."] };
-  }
-
-  // Check gym occasion restrictions
-  if (occasion === "gym") {
-    if (getGarmentFormality(top) !== "activewear" || getGarmentFormality(bottom) !== "activewear" || getGarmentFormality(shoe) !== "activewear") {
-      return { isValid: false, error: "Gym outfit must only consist of activewear-tagged items.", errors: ["Non-activewear pieces in gym outfit."] };
-    }
-  }
-
-  return { isValid: true, errors: [], verifiedItems: [top, bottom, shoe] };
+  const validBase = assigned.has("one_piece") ? !assigned.has("top") && !assigned.has("bottom") : assigned.has("top") && assigned.has("bottom");
+  if (!validBase || (!assigned.has("footwear") && !outfit.isPartial)) return failure("Incomplete or conflicting outfit roles.");
+  const formal = evaluateFormalityMatch(verified, occasion);
+  return formal.isValid ? { isValid:true, errors:[], verifiedItems:verified } : failure(formal.reasoning);
 }

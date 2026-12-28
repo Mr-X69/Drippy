@@ -24,6 +24,8 @@ import {
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 import { cn } from "@/lib/utils";
 import AddGarmentModal from "@/components/AddGarmentModal";
+import Link from "next/link";
+import OutfitStudio from "@/components/OutfitStudio";
 import EditGarmentModal from "@/components/EditGarmentModal";
 
 const CATEGORIES: { label: string; value: string }[] = [
@@ -31,6 +33,7 @@ const CATEGORIES: { label: string; value: string }[] = [
   { label: "Tops", value: "tops" },
   { label: "Bottoms", value: "bottoms" },
   { label: "Outerwear", value: "outerwear" },
+  { label: "One-piece", value: "one-piece" },
   { label: "Shoes", value: "shoes" },
   { label: "Accessories", value: "accessories" },
   { label: "Favorites", value: "favorites" },
@@ -257,6 +260,7 @@ export default function ClosetPage() {
 
       {/* Clean Asymmetric 2-Column Grid (Strict 3:4 Aspect Ratio, Minimalist, No Heavy Borders) */}
       <main className="flex-1 px-5 pt-1">
+        <OutfitStudio home />
         {isLoading ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-8 items-start">
             {[1, 2, 3, 4].map((i) => (
@@ -425,6 +429,7 @@ export default function ClosetPage() {
                       </button>
 
                       <div className="flex items-center gap-0.5">
+                        <Link href={`/style?item=${item.id}`} onClick={e=>e.stopPropagation()} className="text-xs underline">Style this item</Link>
                         <button
                           type="button"
                           onClick={(e) => {

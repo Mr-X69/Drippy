@@ -26,8 +26,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import {
   db,
   setPlanSlotPiece,
-  setFullPlanOutfit,
   setDayOccasion,
+  setDayRestStatus,
   clearPlanSlot,
   type DayOfWeek,
   type TrackType,
@@ -36,9 +36,9 @@ import {
   type PlannerRole,
 } from "@/lib/db";
 import {
-  generateDeterministicOutfit,
   type OutfitOccasion,
 } from "@/lib/outfit-engine";
+import { curatePlanner, defaultOccasion, isPlanLocked, togglePlanLock } from "@/lib/weekly-planner";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 import { getLiveWeather, type WeatherData } from "@/lib/weather";
 import { cn } from "@/lib/utils";
@@ -102,16 +102,9 @@ export default function WeeklyPlannerPage() {
 
   // Attempt silent location probe on mount if permission was granted previously
   useEffect(() => {
-    if (typeof window !== "undefined" && "permissions" in navigator) {
-      navigator.permissions
-        ?.query({ name: "geolocation" as PermissionName })
-        .then((result) => {
-          if (result.state === "granted") {
-            getLiveWeather().then((w) => setLiveWeather(w));
-          }
-        })
-        .catch(() => {});
-    }
+    let active = true;
+    getLiveWeather().then(w => { if (active) setLiveWeather(w); }).catch(() => {});
+    return () => { active = false; };
   }, []);
 
   // Read all wardrobe items live from Dexie
@@ -165,9 +158,8 @@ export default function WeeklyPlannerPage() {
 
   // Day occasion and rest status
   const isRestDay = Boolean(campusSlot?.isRestDay);
-  const currentOccasion: OutfitOccasion = (campusSlot?.occasion as OutfitOccasion) || (
-    ["Sat", "Sun"].includes(selectedDay) ? "casual" : "college"
-  );
+  const currentOccasion = campusSlot?.occasion && campusSlot.occasion !== "rest" ? campusSlot.occasion as OutfitOccasion : defaultOccasion(selectedDay);
+  const locked = isPlanLocked(campusSlot);
 
   // Helper to extract resolved pieces and handle deleted/in-wash items
   const resolveSlotState = useCallback((slot?: PlanSlot) => {
@@ -221,8 +213,8 @@ export default function WeeklyPlannerPage() {
     }
 
     const isComplete = isOnePiece
-      ? Boolean(onePieceState.item && footwearState.item)
-      : Boolean(topState.item && bottomState.item && footwearState.item);
+      ? Boolean(onePieceState.item && footwearState.item && !onePieceState.inWash && !footwearState.inWash)
+      : Boolean(topState.item && bottomState.item && footwearState.item && !topState.inWash && !bottomState.inWash && !footwearState.inWash);
 
     return {
       top: topState.item,
@@ -296,7 +288,7 @@ export default function WeeklyPlannerPage() {
   const handleToggleRestDay = async () => {
     try {
       const nextRest = !isRestDay;
-      await setDayOccasion(selectedDay, "campus", nextRest ? "rest" : currentOccasion);
+      await setDayRestStatus(selectedDay, "campus", nextRest, currentOccasion === "rest" ? "casual" : currentOccasion);
       setToastMessage(
         nextRest
           ? `${currentDayConfig.fullLabel} marked as Rest Day.`
@@ -319,7 +311,7 @@ export default function WeeklyPlannerPage() {
       );
       setTimeout(() => setToastMessage(null), 2500);
     } catch (err) {
-      console.error("Failed to assign garment to plan slot:", err);
+      setToastMessage(err instanceof Error ? err.message : "Could not save that garment.");
     }
   };
 
@@ -337,144 +329,25 @@ export default function WeeklyPlannerPage() {
   };
 
   // Curate fit for ONLY the selected day without touching other days
-  const handleCurateSingleDay = async () => {
+  const handleCurate = async (day?: DayOfWeek) => {
     if (isCurating) return;
     setIsCurating(true);
-    setCurateStageText(`Curating outfit for ${currentDayConfig.fullLabel} (${currentOccasion})...`);
-
+    setCurateStageText(day ? "Choosing an outfit for this day…" : "Choosing outfits for the week…");
     try {
-      const cleanItems = cleanWardrobeItems;
-      if (cleanItems.length === 0) {
-        setToastMessage("No clean items in wardrobe to curate fits.");
-        setIsCurating(false);
-        return;
-      }
-
-      // Dynamic Weather (null if denied)
-      let dynamicWeather: WeatherData | null = liveWeather;
-      if (!dynamicWeather) {
-        try {
-          dynamicWeather = await getLiveWeather();
-          setLiveWeather(dynamicWeather);
-        } catch {
-          // Weather stays null gracefully
-        }
-      }
-
-      const recommendation = generateDeterministicOutfit({
-        inventory: cleanItems,
-        occasion: currentOccasion,
-        weather: dynamicWeather,
-        preferAlternativeStructures: true,
-      });
-
-      if (!recommendation.success || !recommendation.outfit) {
-        setToastMessage(`Cannot curate: ${recommendation.error || "No valid combinations"}`);
-        setIsCurating(false);
-        return;
-      }
-
-      const fit = recommendation.outfit;
-      await setFullPlanOutfit(
-        selectedDay,
-        "campus",
-        fit.top?.id,
-        fit.bottom?.id,
-        fit.footwear?.id,
-        fit.harmonyScore,
-        fit.reasoning,
-        {
-          onePieceId: fit.onePiece?.id,
-          outerwearId: fit.outerwear?.id,
-          occasion: currentOccasion,
-          isRestDay: false,
-        }
-      );
-
-      setToastMessage(
-        `✨ Curated ${fit.structure === "one_piece" ? "one-piece" : fit.isPartial ? "2-piece partial" : "3-piece"} fit for ${currentDayConfig.fullLabel}!`
-      );
+      const weather = liveWeather ?? await getLiveWeather();
+      if (weather) setLiveWeather(weather);
+      const result = await curatePlanner(weather, day);
+      setToastMessage([
+        result.saved ? "Curated " + result.saved + (result.saved === 1 ? " day." : " days.") : "",
+        result.protected ? "Kept locked outfits and rest days." : "",
+        result.repeated ? "Some outfits repeat because there are too few eligible alternatives." : "",
+        result.unavailable ? result.error : "",
+      ].filter(Boolean).join(" "));
     } catch (err) {
-      console.error("Single-day curation failed:", err);
-      setToastMessage("Curation failed. Please try again.");
+      setToastMessage(err instanceof Error ? err.message : "Could not curate your plan.");
     } finally {
       setIsCurating(false);
       setCurateStageText("");
-      setTimeout(() => setToastMessage(null), 3000);
-    }
-  };
-
-  // Auto-Curate Entire Week
-  const handleAutoCurateWeek = async () => {
-    if (isCurating) return;
-    setIsCurating(true);
-    setCurateStageText("Querying dynamic weather & scheduling entire week...");
-
-    try {
-      const cleanItems = cleanWardrobeItems;
-      if (cleanItems.length === 0) {
-        setToastMessage("No clean items in wardrobe to curate fits.");
-        setIsCurating(false);
-        return;
-      }
-
-      let dynamicWeather: WeatherData | null = liveWeather;
-      if (!dynamicWeather) {
-        try {
-          dynamicWeather = await getLiveWeather();
-          setLiveWeather(dynamicWeather);
-        } catch {
-          // Graceful null
-        }
-      }
-
-      const allDays: DayOfWeek[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-      let curatedCount = 0;
-
-      for (const day of allDays) {
-        const slot = (livePlannedSlots ?? []).find((s) => s.day === day && s.track === "campus");
-        // Skip days configured as rest days
-        if (slot?.isRestDay) continue;
-
-        const dayOccasion: OutfitOccasion = (slot?.occasion as OutfitOccasion) || (
-          ["Sat", "Sun"].includes(day) ? "casual" : "college"
-        );
-
-        const rec = generateDeterministicOutfit({
-          inventory: cleanItems,
-          occasion: dayOccasion,
-          weather: dynamicWeather,
-          preferAlternativeStructures: true,
-        });
-
-        if (rec.success && rec.outfit) {
-          await setFullPlanOutfit(
-            day,
-            "campus",
-            rec.outfit.top?.id,
-            rec.outfit.bottom?.id,
-            rec.outfit.footwear?.id,
-            rec.outfit.harmonyScore,
-            rec.outfit.reasoning,
-            {
-              onePieceId: rec.outfit.onePiece?.id,
-              outerwearId: rec.outfit.outerwear?.id,
-              occasion: dayOccasion,
-              isRestDay: false,
-            }
-          );
-          curatedCount++;
-        }
-      }
-
-      setToastMessage(`✨ Curated ${curatedCount} days matching your daily preferences!`);
-    } catch (err) {
-      console.error("Auto-curate week failed:", err);
-      setToastMessage("Week curation failed.");
-    } finally {
-      setIsCurating(false);
-      setCurateStageText("");
-      setTimeout(() => setToastMessage(null), 3000);
     }
   };
 
@@ -535,6 +408,7 @@ export default function WeeklyPlannerPage() {
           </p>
           <button
             type="button"
+            aria-label={item ? "Replace " + roleMeta.label : "Add " + roleMeta.label}
             onClick={() => handleOpenRoleSelector(track, role)}
             className="mt-2 w-full py-1 text-[10px] font-semibold rounded-lg bg-amber-200/80 text-amber-900 hover:bg-amber-300 transition-colors"
           >
@@ -549,7 +423,8 @@ export default function WeeklyPlannerPage() {
       return (
         <button
           type="button"
-          onClick={() => handleOpenRoleSelector(track, role)}
+          aria-label={item ? "Replace " + roleMeta.label : "Add " + roleMeta.label}
+            onClick={() => handleOpenRoleSelector(track, role)}
           className="flex-1 flex flex-col items-center justify-center p-3 rounded-2xl border border-dashed border-[#D8D4CC] bg-[#F9F8F6]/80 hover:bg-[#F2EFE9] hover:border-[#2D3A2F]/50 transition-all group min-h-[160px] text-center"
         >
           <div className="w-8 h-8 rounded-full bg-[#EFECE6] flex items-center justify-center text-[#8C887B] group-hover:text-[#2D3A2F] group-hover:bg-[#EBF2EC] transition-colors mb-2">
@@ -582,7 +457,8 @@ export default function WeeklyPlannerPage() {
             </span>
             <button
               type="button"
-              onClick={() => handleOpenRoleSelector(track, role)}
+              aria-label={item ? "Replace " + roleMeta.label : "Add " + roleMeta.label}
+            onClick={() => handleOpenRoleSelector(track, role)}
               className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-white/95 text-[9px] font-semibold text-[#1A1A1A] shadow-xs hover:bg-[#2D3A2F] hover:text-white"
             >
               Swap
@@ -612,6 +488,7 @@ export default function WeeklyPlannerPage() {
           </span>
           <button
             type="button"
+            aria-label={item ? "Replace " + roleMeta.label : "Add " + roleMeta.label}
             onClick={() => handleOpenRoleSelector(track, role)}
             className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-[#F9F8F6]/90 backdrop-blur-md text-[9px] font-semibold text-[#2D3A2F] shadow-xs hover:bg-[#2D3A2F] hover:text-[#F9F8F6] transition-colors"
           >
@@ -671,7 +548,7 @@ export default function WeeklyPlannerPage() {
           {/* AI Auto-Curate Week Button */}
           <button
             type="button"
-            onClick={handleAutoCurateWeek}
+            onClick={() => handleCurate()}
             disabled={isCurating}
             className={cn(
               "flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition-all shadow-xs active:scale-95",
@@ -772,12 +649,12 @@ export default function WeeklyPlannerPage() {
               </h2>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {/* Single Day Curate Button */}
               <button
                 type="button"
-                onClick={handleCurateSingleDay}
-                disabled={isCurating || isRestDay}
+                onClick={() => handleCurate(selectedDay)}
+                disabled={isCurating || isRestDay || locked}
                 className={cn(
                   "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide transition-all shadow-xs active:scale-95",
                   isRestDay
@@ -789,6 +666,13 @@ export default function WeeklyPlannerPage() {
                 <Sparkles size={12} className="text-amber-300" />
                 <span>Curate Day</span>
               </button>
+
+              {Boolean(campusSlot?.itemIds.length) && (
+                <button type="button" className="text-xs underline" aria-pressed={locked}
+                  onClick={() => togglePlanLock(selectedDay).catch(() => setToastMessage("Could not change the outfit lock."))}>
+                  {locked ? "Unlock outfit" : "Lock outfit"}
+                </button>
+              )}
 
               {/* Rest Day Toggle Button */}
               <button
@@ -845,7 +729,7 @@ export default function WeeklyPlannerPage() {
         )}
 
         {/* REST DAY DISPLAY */}
-        {isRestDay ? (
+        {isRestDay && (
           <section className="bg-[#F9F8F6] rounded-3xl p-8 border border-dashed border-[#D8D4CC] flex flex-col items-center justify-center text-center gap-3">
             <div className="w-12 h-12 rounded-full bg-[#EFECE6] flex items-center justify-center text-[#2D3A2F]">
               <Moon size={22} />
@@ -855,7 +739,7 @@ export default function WeeklyPlannerPage() {
                 Rest & Recovery Day
               </h3>
               <p className="text-xs text-[#8C887B] mt-1 max-w-xs">
-                No formal outfits or gym workouts scheduled for {currentDayConfig.fullLabel}. Dress comfortably!
+                Weekly curation skips this day. You can still choose pieces below.
               </p>
             </div>
             <button
@@ -863,10 +747,10 @@ export default function WeeklyPlannerPage() {
               onClick={handleToggleRestDay}
               className="mt-2 px-4 py-2 rounded-full bg-[#2D3A2F] text-[#F9F8F6] text-xs font-semibold hover:bg-[#222c24] transition-all"
             >
-              Plan Outfits for {currentDayConfig.fullLabel}
+              Resume automatic planning
             </button>
           </section>
-        ) : (
+        )}
           <>
             {/* ===================== SLOT 1: PRIMARY / OCCASION FIT ===================== */}
             <section className="bg-[#FFFFFF] rounded-3xl p-4 shadow-[0_4px_24px_rgba(0,0,0,0.03)] border border-[#EAE7E1] flex flex-col gap-3.5">
@@ -1100,7 +984,6 @@ export default function WeeklyPlannerPage() {
               )}
             </section>
           </>
-        )}
 
         {/* Dynamic Weather & Style Status Banner */}
         <section className="bg-[#F0EDE6]/70 rounded-2xl p-3.5 flex items-center justify-between text-xs text-[#8C887B]">
@@ -1120,8 +1003,8 @@ export default function WeeklyPlannerPage() {
 
       {/* ===================== BOTTOM SELECTION DRAWER ===================== */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl p-5 flex flex-col gap-4 max-h-[82vh] overflow-y-auto no-scrollbar animate-in slide-in-from-bottom duration-300 pb-10">
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 backdrop-blur-xs animate-in fade-in duration-200">
+          <div role="dialog" aria-modal="true" aria-label={"Select " + ROLE_LABELS[activeSlotRole].label} className="w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl p-5 flex flex-col gap-4 max-h-[82vh] overflow-y-auto no-scrollbar animate-in slide-in-from-bottom duration-300 pb-10">
             {/* Grab handle */}
             <div
               className="w-10 h-1 bg-[#D8D4CC] rounded-full mx-auto -mt-1 cursor-pointer"
@@ -1192,8 +1075,10 @@ export default function WeeklyPlannerPage() {
             ) : (
               <div className="grid grid-cols-2 gap-3 pt-1">
                 {drawerItems.map((item) => (
-                  <div
+                  <button
                     key={item.id}
+                    type="button"
+                    aria-label={item.name}
                     onClick={() => handleSelectPiece(item)}
                     className="flex flex-col p-2.5 rounded-2xl bg-[#FFFFFF] shadow-[0_2px_12px_rgba(0,0,0,0.02)] cursor-pointer transition-all hover:ring-1 hover:ring-[#2D3A2F] active:scale-95 group border border-[#EAE7E1]"
                   >
@@ -1224,7 +1109,7 @@ export default function WeeklyPlannerPage() {
                         />
                       )}
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -1234,7 +1119,7 @@ export default function WeeklyPlannerPage() {
 
       {/* Confirmation Toast */}
       {toastMessage && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-[#1A1A1A] text-[#F9F8F6] px-4 py-2.5 rounded-full text-xs font-medium tracking-wide flex items-center gap-2 shadow-2xl animate-in fade-in slide-in-from-bottom-3 duration-200">
+        <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-[#1A1A1A] text-[#F9F8F6] px-4 py-2.5 rounded-full text-xs font-medium tracking-wide flex items-center gap-2 shadow-2xl animate-in fade-in slide-in-from-bottom-3 duration-200">
           <Check size={14} className="text-emerald-400" strokeWidth={3} />
           <span>{toastMessage}</span>
         </div>

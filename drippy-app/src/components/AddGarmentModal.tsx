@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useCallback, useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import {
   X,
@@ -28,6 +28,9 @@ import { cn } from "@/lib/utils";
 import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 
+import { parseReceipt } from "@/lib/receipt-import";
+import { VisionQueue, requestSuggestion, DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
+
 export { CLOTHING_COLORS, type PracticalColor };
 
 interface AddGarmentModalProps {
@@ -42,6 +45,7 @@ export type IntakeMode = "single" | "bulk" | "receipt";
 const CATEGORY_CHIPS: { label: string; value: GarmentCategory }[] = [
   { label: "Top", value: "tops" },
   { label: "Bottom", value: "bottoms" },
+  { label: "One-piece", value: "one-piece" },
   { label: "Outerwear", value: "outerwear" },
   { label: "Footwear", value: "shoes" },
   { label: "Accessory", value: "accessories" },
@@ -55,7 +59,7 @@ const OCCASION_PILLS = [
   "Lab Day",
 ];
 
-export interface QueuedBulkWardrobeItem {
+export interface QueuedBulkWardrobeItem extends GarmentDetails {
   id: string;
   name: string;
   category: GarmentCategory;
@@ -66,11 +70,13 @@ export interface QueuedBulkWardrobeItem {
   occasions?: string[];
   status?: "pending" | "analyzing" | "done" | "error";
   errorMessage?: string;
+  uncertain?: boolean;
 }
 
 export function parseCategoryFromAi(catRaw?: unknown): GarmentCategory {
   if (!catRaw || typeof catRaw !== "string") return "tops";
   const cat = catRaw.toLowerCase();
+  if (cat === "one-piece" || cat.includes("jumpsuit") || (/\bdress(?:es)?\b/.test(cat) && !cat.includes("shirt"))) return "one-piece";
   if (
     cat.includes("bottom") ||
     cat.includes("pant") ||
@@ -213,20 +219,26 @@ export default function AddGarmentModal({
   const [intakeMode, setIntakeMode] = useState<IntakeMode>("single");
 
   // Single Photo Form State
+  const [details, setDetails] = useState<GarmentDetails>({});
+  const dirty = useRef(new Set<string>());
+  const bulkDirty = useRef(new Map<string, Set<string>>());
+  const [queue] = useState(() => new VisionQueue());
+  const session = useRef(0);
+  const selection = useRef(0);
   const [name, setName] = useState("");
   const [category, setCategory] = useState<GarmentCategory>("tops");
   const [brand, setBrand] = useState("");
   const [selectedOccasions, setSelectedOccasions] = useState<string[]>([
-    "College Casual",
   ]);
   const [laundryStatus, setLaundryStatus] = useState<LaundryStatus>("clean");
   const [selectedColor, setSelectedColor] = useState<PracticalColor>(
-    () => CLOTHING_COLORS.find((c) => c.name === "Olive") ?? CLOTHING_COLORS[0]
+    () => ({ name: "Unspecified", hex: "" })
   );
   const [isColorDropdownOpen, setIsColorDropdownOpen] = useState(false);
   const [imageUrl, setImageUrl] = useState<string>("");
   const [isUrlInputOpen, setIsUrlInputOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // AI Detection State
@@ -258,15 +270,20 @@ export default function AddGarmentModal({
   const prevIsOpenRef = useRef(false);
 
   // Reset temporary form state on every NEW garment-entry session
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
+    session.current++;
+    selection.current++;
+    queue.clear();
+    bulkDirty.current.clear();
+    dirty.current.clear();
+    setDetails({});
+    setSaveError("");
     setName("");
     setCategory("tops");
     setBrand("");
-    setSelectedOccasions(["College Casual"]);
+    setSelectedOccasions([]);
     setLaundryStatus("clean");
-    setSelectedColor(
-      CLOTHING_COLORS.find((c) => c.name === "Olive") ?? CLOTHING_COLORS[0]
-    );
+    setSelectedColor({ name: "Unspecified", hex: "" });
     setIsColorDropdownOpen(false);
     setImageUrl("");
     setIsUrlInputOpen(false);
@@ -294,7 +311,7 @@ export default function AddGarmentModal({
     if (galleryInputRef.current) galleryInputRef.current.value = "";
     if (cameraInputRef.current) cameraInputRef.current.value = "";
     if (bulkInputRef.current) bulkInputRef.current.value = "";
-  };
+  }, [queue]);
 
   // Reset temporary form state whenever a NEW garment-entry session opens
   useEffect(() => {
@@ -302,22 +319,29 @@ export default function AddGarmentModal({
       resetForm();
     }
     prevIsOpenRef.current = isOpen;
-  }, [isOpen]);
+  }, [isOpen, resetForm]);
 
-  // Cleanup on unmount
+  // Invalidate pending asynchronous work from this mounted instance.
   useEffect(() => {
+    const sessionGeneration = session;
+    const selectionGeneration = selection;
     return () => {
+      sessionGeneration.current++;
+      selectionGeneration.current++;
+      queue.clear();
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, []);
+  }, [queue]);
 
   const cancelAnalysis = () => {
+    selection.current++;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort("USER_CANCELLED");
       abortControllerRef.current = null;
     }
     activeImageRef.current = null;
     setIsAIExtracting(false);
+    setAiSuccessMessage(null);
     setAiErrorMessage("AI analysis cancelled. You can enter details manually.");
     setTimeout(() => {
       setAiErrorMessage((current) =>
@@ -357,61 +381,19 @@ export default function AddGarmentModal({
     setAiErrorMessage(null);
 
     try {
-      const res = await fetch("/api/autotag", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: base64Image }),
-        signal: controller.signal,
-      });
+      const data = await requestSuggestion(base64Image, controller.signal);
+      if (abortControllerRef.current === controller && !controller.signal.aborted) {
+        if (!dirty.current.has("name")) setName(data.name);
+        if (!dirty.current.has("category")) setCategory(parseCategoryFromAi(data.category));
+        if (!dirty.current.has("color")) setSelectedColor(resolveColorFromAi(data.color));
+        if (!dirty.current.has("occasions")) setSelectedOccasions(data.occasions);
+        setDetails(previous => {
+          const next = { ...previous };
+          for (const key of DETAIL_FIELDS) if (!dirty.current.has(key)) next[key] = data[key];
+          return next;
+        });
+        setAiSuccessMessage(data.uncertain ? "Uncertain identification. Review the suggestions before saving." : "Review the suggested garment details before saving.");
 
-      // Check if response is stale
-      if (activeImageRef.current !== base64Image) {
-        return;
-      }
-
-      if (!res.ok) {
-        let errorText = `AI analysis failed (Status ${res.status})`;
-        try {
-          const errData = await res.json();
-          if (errData.error && typeof errData.error === "string") {
-            errorText = errData.error;
-          }
-        } catch {
-          // Keep default status message
-        }
-        throw new Error(errorText);
-      }
-
-      const data = await res.json();
-      if (data.fallback || data.error) {
-        throw new Error(data.error || "Unable to extract garment details from this image");
-      }
-
-      // Pre-populate Form Fields from Gemini response
-      if (activeImageRef.current === base64Image) {
-        if (data.name && typeof data.name === "string") {
-          setName(data.name);
-        }
-
-        if (data.category) {
-          setCategory(parseCategoryFromAi(data.category));
-        }
-
-        if (data.color) {
-          setSelectedColor(resolveColorFromAi(data.color));
-        }
-
-        if (Array.isArray(data.occasions) && data.occasions.length > 0) {
-          const validOccasions = data.occasions.filter((o: string) =>
-            OCCASION_PILLS.includes(o)
-          );
-          if (validOccasions.length > 0) {
-            setSelectedOccasions(validOccasions);
-          }
-        }
-
-        setAiSuccessMessage(`✨ Auto-tagged: ${data.name || "Garment"}`);
-        setTimeout(() => setAiSuccessMessage(null), 3500);
       }
     } catch (err: unknown) {
       if (controller.signal.aborted) {
@@ -430,67 +412,34 @@ export default function AddGarmentModal({
   };
 
   // Analyze single item in bulk queue
-  const analyzeBulkItem = async (itemId: string, base64: string) => {
-    setBulkQueue((prev) =>
-      prev.map((item) =>
-        item.id === itemId
-          ? { ...item, status: "analyzing", errorMessage: undefined }
-          : item
-      )
-    );
-
-    try {
-      const res = await fetch("/api/autotag", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: base64 }),
-      });
-
-      if (!res.ok) {
-        let errText = `HTTP error ${res.status}`;
-        try {
-          const errData = await res.json();
-          if (errData.error) errText = errData.error;
-        } catch {}
-        throw new Error(errText);
+  const analyzeBulkItem = (itemId: string, image: string) => {
+    queue.enqueue(itemId, async signal => {
+      setBulkQueue(prev => prev.map(item => item.id === itemId ? { ...item, status: "analyzing", errorMessage: undefined } : item));
+      try {
+        const data = await requestSuggestion(image, signal);
+        if (signal.aborted) return;
+        setBulkQueue(prev => prev.map(item => {
+          if (item.id !== itemId) return item;
+          const edits = bulkDirty.current.get(itemId);
+          const next: QueuedBulkWardrobeItem = { ...item, status: "done", uncertain: data.uncertain, occasions: data.occasions };
+          if (!edits?.has("name")) next.name = data.name;
+          if (!edits?.has("category")) next.category = parseCategoryFromAi(data.category);
+          if (!edits?.has("colorHex")) next.colorHex = resolveColorFromAi(data.color).hex;
+          for (const key of DETAIL_FIELDS) if (!edits?.has(key)) next[key] = data[key];
+          return next;
+        }));
+      } catch (error) {
+        if (signal.aborted) return;
+        const message = error instanceof Error ? error.message : "Analysis failed";
+        setBulkQueue(prev => prev.map(item => item.id === itemId ? { ...item, status: "error", errorMessage: message } : item));
       }
-
-      const data = await res.json();
-      if (data.fallback || data.error) {
-        throw new Error(data.error || "Could not analyze piece");
-      }
-
-      const resolvedCategory = parseCategoryFromAi(data.category);
-      const resolvedColor = resolveColorFromAi(data.color);
-
-      setBulkQueue((prev) =>
-        prev.map((item) =>
-          item.id === itemId
-            ? {
-                ...item,
-                status: "done",
-                name: data.name || item.name,
-                category: resolvedCategory,
-                subCategory: data.subCategory,
-                colorHex: resolvedColor.hex,
-                occasions: Array.isArray(data.occasions) ? data.occasions : ["College Casual"],
-              }
-            : item
-        )
-      );
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Analysis failed";
-      setBulkQueue((prev) =>
-        prev.map((item) =>
-          item.id === itemId
-            ? { ...item, status: "error", errorMessage: errMsg }
-            : item
-        )
-      );
-    }
+    });
   };
 
   const updateBulkItem = (id: string, updates: Partial<QueuedBulkWardrobeItem>) => {
+    const edits = bulkDirty.current.get(id) ?? new Set<string>();
+    Object.keys(updates).forEach(key => edits.add(key));
+    bulkDirty.current.set(id, edits);
     setBulkQueue((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
     );
@@ -499,8 +448,12 @@ export default function AddGarmentModal({
   // Handle Single Image Conversion to Base64 via readAndCompressFile & Trigger Auto-Tag
   const handleSingleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.currentTarget.value = "";
     if (file) {
+      const generation = ++selection.current;
+      abortControllerRef.current?.abort();
       const base64String = await readAndCompressFile(file);
+      if (generation !== selection.current) return;
       if (base64String) {
         setImageUrl(base64String);
         autoTagWithGemini(base64String);
@@ -514,7 +467,10 @@ export default function AddGarmentModal({
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
     if (file && file.type.startsWith("image/")) {
+      const generation = ++selection.current;
+      abortControllerRef.current?.abort();
       const base64String = await readAndCompressFile(file);
+      if (generation !== selection.current) return;
       if (base64String) {
         setImageUrl(base64String);
         autoTagWithGemini(base64String);
@@ -527,11 +483,13 @@ export default function AddGarmentModal({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    const generation = session.current;
     const newItems: QueuedBulkWardrobeItem[] = [];
 
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
       const base64 = await readAndCompressFile(file);
+      if (generation !== session.current) return;
       if (base64) {
         const cleanName = file.name
           .replace(/\.[^/.]+$/, "")
@@ -544,8 +502,8 @@ export default function AddGarmentModal({
           name: cleanName || `Piece #${bulkQueue.length + index + 1}`,
           category: bulkCategory,
           imageUrl: base64,
-          colorHex: CLOTHING_COLORS.find((c) => c.name === "Olive")?.hex ?? "#2D3A2F",
-          brand: "Bulk Import",
+          colorHex: "",
+          brand: "",
           status: "pending",
         });
       }
@@ -566,6 +524,7 @@ export default function AddGarmentModal({
 
   // Toggle Occasion Pills
   const toggleOccasion = (occ: string) => {
+    dirty.current.add("occasions");
     setSelectedOccasions((prev) =>
       prev.includes(occ) ? prev.filter((o) => o !== occ) : [...prev, occ]
     );
@@ -589,48 +548,10 @@ export default function AddGarmentModal({
 
   // Parse Receipt Text
   const handleParseReceipt = () => {
-    if (!receiptText.trim()) return;
-    setIsAIExtracting(true);
+    const garments = parseReceipt(receiptText);
+    setParsedReceiptItems(garments);
+    setAiSuccessMessage(garments.length ? "Review the matched garment lines before importing." : "No garment lines recognized. Add a garment name on its own line.");
 
-    setTimeout(() => {
-      const lines = receiptText
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l.length > 2);
-
-      const detected = lines.map((line, idx) => {
-        let cat: GarmentCategory = "tops";
-        const lower = line.toLowerCase();
-        if (lower.includes("pant") || lower.includes("trouser") || lower.includes("jean") || lower.includes("chino") || lower.includes("short")) {
-          cat = "bottoms";
-        } else if (lower.includes("jacket") || lower.includes("coat") || lower.includes("blazer") || lower.includes("trench")) {
-          cat = "outerwear";
-        } else if (lower.includes("shoe") || lower.includes("sneaker") || lower.includes("boot") || lower.includes("derby") || lower.includes("loafer")) {
-          cat = "shoes";
-        } else if (lower.includes("bag") || lower.includes("belt") || lower.includes("hat") || lower.includes("scarf")) {
-          cat = "accessories";
-        }
-
-        let brandLabel = "Online Retail";
-        if (lower.includes("zara")) brandLabel = "Zara";
-        else if (lower.includes("uniqlo")) brandLabel = "Uniqlo";
-        else if (lower.includes("myntra")) brandLabel = "Myntra";
-        else if (lower.includes("ajio")) brandLabel = "Ajio";
-        else if (lower.includes("h&m")) brandLabel = "H&M";
-
-        return {
-          name: line.replace(/item:|order:|\d+[\.,]\d+|rs\.?|inr|₹/gi, "").trim() || `Purchased Piece #${idx + 1}`,
-          brand: brandLabel,
-          category: cat,
-          colorHex: CLOTHING_COLORS[idx % CLOTHING_COLORS.length].hex,
-        };
-      });
-
-      setParsedReceiptItems(detected);
-      setIsAIExtracting(false);
-      setAiSuccessMessage(`✨ Extracted ${detected.length} items from receipt!`);
-      setTimeout(() => setAiSuccessMessage(null), 3500);
-    }, 600);
   };
 
   // Submit Single Garment
@@ -638,27 +559,17 @@ export default function AddGarmentModal({
     e.preventDefault();
     if (!name.trim()) return;
 
+    setSaveError("");
     setIsSubmitting(true);
     try {
       const finalImage =
         imageUrl.trim() || getNeutralPlaceholder(category, selectedColor.hex);
 
-      const subCategoryLabel =
-        category === "shoes"
-          ? "Footwear"
-          : category === "bottoms"
-          ? "Tailoring"
-          : category === "outerwear"
-          ? "Coats"
-          : category === "accessories"
-          ? "Bags & Gear"
-          : "Knitwear & Shirts";
-
       const newGarment: Omit<WardrobeItem, "id"> = {
         name: name.trim(),
         category,
-        subCategory: subCategoryLabel,
-        brand: brand.trim() || "Unassigned",
+        ...details,
+        brand: brand.trim() || undefined,
         color: selectedColor.hex,
         imageUrl: finalImage,
         tags: [
@@ -682,6 +593,7 @@ export default function AddGarmentModal({
       resetForm();
       onClose();
     } catch (err) {
+      setSaveError("Could not save the garment. Check available storage and retry.");
       console.error("Failed to add garment:", err);
     } finally {
       setIsSubmitting(false);
@@ -691,37 +603,41 @@ export default function AddGarmentModal({
   // Submit Bulk Queue
   const handleBulkSubmit = async () => {
     if (bulkQueue.length === 0) return;
+    setSaveError("");
     setIsSubmitting(true);
     try {
       const itemsToAdd: Omit<WardrobeItem, "id">[] = bulkQueue.map((q) => ({
         name: q.name.trim() || "Curated Garment",
         category: q.category,
-        subCategory: q.subCategory || (q.category === "shoes" ? "Footwear" : "Garment"),
-        brand: q.brand?.trim() || "Bulk Import",
+        ...Object.fromEntries(DETAIL_FIELDS.map(key => [key, q[key]])),
+        brand: q.brand?.trim() || undefined,
         color: q.colorHex,
         imageUrl: q.imageUrl,
         tags: [
           q.category,
           "clean",
           "bulk-import",
-          ...(q.occasions || ["College Casual"]).map((o) => o.toLowerCase()),
+          ...(q.occasions || []).map((o) => o.toLowerCase()),
         ],
         season: ["all-season"],
-        occasions: q.occasions || ["College Casual"],
+        occasions: q.occasions || [],
         laundryStatus: "clean",
         favorite: false,
         createdAt: Date.now(),
       }));
 
-      await db.wardrobe_items.bulkAdd(itemsToAdd);
+      const [firstId] = await db.transaction("rw", db.wardrobe_items, () =>
+        db.wardrobe_items.bulkAdd(itemsToAdd, { allKeys: true })
+      );
 
       if (onGarmentAdded && itemsToAdd.length > 0) {
-        onGarmentAdded({ ...itemsToAdd[0], id: Date.now() });
+        onGarmentAdded({ ...itemsToAdd[0], id: firstId });
       }
 
       resetForm();
       onClose();
     } catch (err) {
+      setSaveError("Could not save the batch. Your queue is available for retry.");
       console.error("Bulk add failed:", err);
     } finally {
       setIsSubmitting(false);
@@ -731,32 +647,36 @@ export default function AddGarmentModal({
   // Submit Parsed Receipt Items
   const handleReceiptSubmit = async () => {
     if (parsedReceiptItems.length === 0) return;
+    setSaveError("");
     setIsSubmitting(true);
     try {
       const itemsToAdd: Omit<WardrobeItem, "id">[] = parsedReceiptItems.map((p) => ({
         name: p.name,
         category: p.category,
-        subCategory: p.category === "shoes" ? "Footwear" : "Tailoring",
+        subCategory: undefined,
         brand: p.brand,
         color: p.colorHex,
         imageUrl: getNeutralPlaceholder(p.category, p.colorHex),
-        tags: [p.category, "clean", "receipt-import", p.brand.toLowerCase()],
+        tags: [p.category, "clean", "receipt-import"],
         season: ["all-season"],
-        occasions: ["College Casual", "Presentation / Formal"],
+        occasions: [],
         laundryStatus: "clean",
         favorite: false,
         createdAt: Date.now(),
       }));
 
-      await db.wardrobe_items.bulkAdd(itemsToAdd);
+      const [firstId] = await db.transaction("rw", db.wardrobe_items, () =>
+        db.wardrobe_items.bulkAdd(itemsToAdd, { allKeys: true })
+      );
 
       if (onGarmentAdded && itemsToAdd.length > 0) {
-        onGarmentAdded({ ...itemsToAdd[0], id: Date.now() });
+        onGarmentAdded({ ...itemsToAdd[0], id: firstId });
       }
 
       resetForm();
       onClose();
     } catch (err) {
+      setSaveError("Could not save receipt items. Review them and try again.");
       console.error("Receipt items import failed:", err);
     } finally {
       setIsSubmitting(false);
@@ -843,6 +763,7 @@ export default function AddGarmentModal({
           </div>
         </div>
 
+        {saveError && <p role="alert" className="mx-5 mt-2 text-sm text-[#9A4C3D]">{saveError}</p>}
         {/* AI Notification Banner if triggered */}
         {aiSuccessMessage && (
           <div className="mx-5 mt-2 p-2 bg-[#EDF3EC] border border-[#2D3A2F]/20 rounded-xl text-xs text-[#2D3A2F] font-medium animate-in fade-in flex items-center justify-between">
@@ -854,7 +775,7 @@ export default function AddGarmentModal({
         {/* AI Error Notification Banner with Retry action */}
         {aiErrorMessage && (
           <div className="mx-5 mt-2 p-2.5 bg-[#FDF2F0] border border-[#E08A7C]/40 rounded-xl text-xs text-[#9A4C3D] flex items-center justify-between gap-2 animate-in fade-in">
-            <span className="flex-1 truncate" title={aiErrorMessage}>
+            <span role="alert" className="flex-1" title={aiErrorMessage}>
               {aiErrorMessage}
             </span>
             {imageUrl && !isAIExtracting && (
@@ -1084,6 +1005,8 @@ export default function AddGarmentModal({
                       type="button"
                       onClick={() => {
                         if (urlDraft.trim()) {
+                          selection.current++;
+                          abortControllerRef.current?.abort();
                           setImageUrl(urlDraft.trim());
                           setIsUrlInputOpen(false);
                         }
@@ -1115,11 +1038,18 @@ export default function AddGarmentModal({
                   required
                   placeholder="e.g. Pleated Slate Wool Trousers"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => { dirty.current.add("name"); setName(e.target.value); }}
                   className="w-full bg-[#FFFFFF] border border-[#EAE7E1] rounded-xl px-3.5 py-2.5 text-xs text-[#1A1A1A] placeholder-[#8C887B] focus:outline-none focus:ring-1 focus:ring-[#2D3A2F]"
                 />
               </div>
 
+              <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary>
+                <div className="mt-2 grid grid-cols-2 gap-2">{DETAIL_FIELDS.map(key => <label key={key} className="text-xs">
+                  {key === "subCategory" ? "Subcategory" : key === "secondaryColor" ? "Secondary color" : key}
+                  <input value={details[key] ?? ""} onChange={e => { dirty.current.add(key); setDetails({ ...details, [key]: e.target.value }); }}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" />
+                </label>)}</div>
+              </details>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-semibold uppercase tracking-widest text-[#8C887B] block mb-1">
@@ -1175,6 +1105,7 @@ export default function AddGarmentModal({
                               key={c.name}
                               type="button"
                               onClick={() => {
+                                dirty.current.add("color");
                                 setSelectedColor(c);
                                 setIsColorDropdownOpen(false);
                               }}
@@ -1217,7 +1148,7 @@ export default function AddGarmentModal({
                     <button
                       key={chip.value}
                       type="button"
-                      onClick={() => setCategory(chip.value)}
+                      onClick={() => { dirty.current.add("category"); setCategory(chip.value); }}
                       className={cn(
                         "px-3.5 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all whitespace-nowrap select-none active:scale-95 border",
                         isSelected
@@ -1360,7 +1291,7 @@ export default function AddGarmentModal({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setBulkQueue([])}
+                    onClick={() => { session.current++; queue.clear(); setBulkQueue([]); }}
                     className="text-[#9A4C3D] hover:underline text-[11px]"
                   >
                     Clear queue
@@ -1420,9 +1351,7 @@ export default function AddGarmentModal({
                           />
                           <button
                             type="button"
-                            onClick={() =>
-                              setBulkQueue((prev) => prev.filter((q) => q.id !== item.id))
-                            }
+                            onClick={() => { queue.cancel(item.id); setBulkQueue(prev => prev.filter(q => q.id !== item.id)); }}
                             className="text-[#8C887B] hover:text-[#9A4C3D] p-1 flex-shrink-0 transition-colors"
                             title="Remove Piece"
                           >
@@ -1446,6 +1375,7 @@ export default function AddGarmentModal({
                             >
                               <option value="tops">Top</option>
                               <option value="bottoms">Bottom</option>
+                              <option value="one-piece">One-piece</option>
                               <option value="outerwear">Outerwear</option>
                               <option value="shoes">Footwear</option>
                               <option value="accessories">Accessory</option>
@@ -1474,19 +1404,19 @@ export default function AddGarmentModal({
                               className="w-3 h-3 rounded-full border border-black/20 shadow-2xs"
                               style={{ backgroundColor: item.colorHex }}
                             />
-                            <span className="capitalize font-medium text-[#1A1A1A]">
-                              {CLOTHING_COLORS.find((c) => c.hex.toLowerCase() === item.colorHex.toLowerCase())?.name || "Color"}
-                            </span>
+                            <select aria-label="Garment color" value={item.colorHex} onChange={e => updateBulkItem(item.id, { colorHex: e.target.value })}>
+                              <option value="">Unspecified</option>{CLOTHING_COLORS.map(c => <option key={c.hex} value={c.hex}>{c.name}</option>)}
+                            </select>
                           </div>
 
                           {item.status === "error" && (
-                            <span className="text-[#9A4C3D] font-medium text-[9px] truncate max-w-[120px]">
-                              {item.errorMessage || "AI error"}
+                            <span className="text-[#9A4C3D] font-medium text-[10px] max-w-[180px]">
+                              {item.errorMessage || "Analysis failed"} <button type="button" onClick={() => analyzeBulkItem(item.id, item.imageUrl)}>Retry</button>
                             </span>
                           )}
                           {item.status === "done" && (
                             <span className="text-[#2D3A2F] font-semibold text-[9px]">
-                              ✓ Ready
+                              {item.uncertain ? "Review uncertain suggestion" : "Ready for review"}
                             </span>
                           )}
                         </div>
@@ -1509,21 +1439,11 @@ export default function AddGarmentModal({
                     Order Confirmation Receipt
                   </h4>
                   <p className="text-[10px] text-[#8C887B]">
-                    Paste order text from Myntra, Ajio, Zara, Uniqlo, or emails.
+                    Paste one garment per line. A local keyword parser suggests categories for your review.
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setReceiptText(
-                      "Zara Relaxed Linen Camp Collar Shirt White\nUniqlo Wide Fit Pleated Chino Olive\nStudio Nicholson Calfskin Derby Shoes Black\nCOS Wool Minimalist Overcoat Charcoal"
-                    )
-                  }
-                  className="px-2 py-1 rounded-lg bg-[#EFECE6] text-[#2D3A2F] text-[10px] font-medium hover:bg-[#E2E5DC] transition-colors"
-                >
-                  Load Example
-                </button>
+
               </div>
 
               <textarea
@@ -1537,7 +1457,7 @@ export default function AddGarmentModal({
               <button
                 type="button"
                 onClick={handleParseReceipt}
-                disabled={isAIExtracting || !receiptText.trim()}
+                disabled={!receiptText.trim()}
                 className={cn(
                   "py-2.5 px-4 rounded-xl text-xs font-semibold tracking-wide flex items-center justify-center gap-2 transition-all shadow-xs",
                   !receiptText.trim() || isAIExtracting
@@ -1546,7 +1466,7 @@ export default function AddGarmentModal({
                 )}
               >
                 <Sparkles size={14} className={isAIExtracting ? "animate-spin" : ""} />
-                <span>{isAIExtracting ? "Extracting Pieces..." : "✨ Extract Pieces with AI"}</span>
+                <span>Preview garment lines</span>
               </button>
             </div>
 
@@ -1616,7 +1536,7 @@ export default function AddGarmentModal({
             <button
               type="button"
               onClick={handleBulkSubmit}
-              disabled={isSubmitting || bulkQueue.length === 0}
+              disabled={isSubmitting || !bulkQueue.length || bulkQueue.some(q => q.status === "analyzing" || q.status === "pending")}
               className={cn(
                 "w-full py-3.5 rounded-full text-xs font-semibold tracking-wider uppercase transition-all shadow-md active:scale-98 flex items-center justify-center gap-2",
                 bulkQueue.length === 0 || isSubmitting

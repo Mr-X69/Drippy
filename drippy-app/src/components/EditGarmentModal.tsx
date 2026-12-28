@@ -21,6 +21,7 @@ import {
   WardrobeItem,
   safeDeleteWardrobeItem,
 } from "@/lib/db";
+import { DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
 import { cn } from "@/lib/utils";
 import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
@@ -86,6 +87,7 @@ function EditGarmentSheet({
   const [category, setCategory] = useState<GarmentCategory>(
     (item.category || "tops") as GarmentCategory
   );
+  const [details, setDetails] = useState<GarmentDetails>(() => Object.fromEntries(DETAIL_FIELDS.filter(key => key !== "subCategory").map(key => [key, item[key]])));
   const [subCategory, setSubCategory] = useState(item.subCategory || "");
   const [brand, setBrand] = useState(item.brand || "");
   const [selectedColor, setSelectedColor] = useState<PracticalColor>(() => {
@@ -96,12 +98,12 @@ function EditGarmentSheet({
       CLOTHING_COLORS.find(
         (c) => c.name.toLowerCase() === (item.color || "").toLowerCase()
       ) ||
-      CLOTHING_COLORS[0]
+      { name: item.color || "Unspecified", hex: item.color || "" }
     );
   });
   const [isColorDropdownOpen, setIsColorDropdownOpen] = useState(false);
   const [selectedOccasions, setSelectedOccasions] = useState<string[]>(
-    () => item.occasions || ["College Casual"]
+    () => item.occasions || []
   );
   const [laundryStatus, setLaundryStatus] = useState<LaundryStatus>(
     item.laundryStatus || "clean"
@@ -109,6 +111,7 @@ function EditGarmentSheet({
   const [imageUrl, setImageUrl] = useState(item.imageUrl || "");
   const [isUrlInputOpen, setIsUrlInputOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -138,12 +141,14 @@ function EditGarmentSheet({
     e.preventDefault();
     if (!name.trim() || !item.id) return;
 
+    setSaveError("");
     setIsSubmitting(true);
     try {
       const finalImage =
         imageUrl.trim() || getNeutralPlaceholder(category, selectedColor.hex);
 
       const updatedFields: Partial<WardrobeItem> = {
+        ...details,
         name: name.trim(),
         category,
         subCategory: subCategory.trim() || undefined,
@@ -160,7 +165,8 @@ function EditGarmentSheet({
         updatedAt: Date.now(),
       };
 
-      await db.wardrobe_items.update(item.id, updatedFields);
+      const updated = await db.wardrobe_items.update(item.id, updatedFields);
+      if (!updated) throw new Error("Garment no longer exists");
 
       const fullUpdated: WardrobeItem = {
         ...item,
@@ -173,6 +179,7 @@ function EditGarmentSheet({
 
       onClose();
     } catch (err) {
+      setSaveError("Could not save changes. Check that the garment still exists and try again.");
       console.error("Failed to update garment:", err);
     } finally {
       setIsSubmitting(false);
@@ -181,6 +188,7 @@ function EditGarmentSheet({
 
   const handleDelete = async () => {
     if (!item.id) return;
+    setSaveError("");
     setIsSubmitting(true);
     try {
       await safeDeleteWardrobeItem(item.id);
@@ -189,6 +197,7 @@ function EditGarmentSheet({
       }
       onClose();
     } catch (err) {
+      setSaveError("Could not delete the garment. Try again.");
       console.error("Failed to delete garment:", err);
     } finally {
       setIsSubmitting(false);
@@ -200,6 +209,7 @@ function EditGarmentSheet({
       <div className="absolute inset-0" onClick={onClose} />
 
       <div className="relative w-full max-w-md bg-[#F9F8F6] rounded-t-3xl border-t border-[#EAE7E1] shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in slide-in-from-bottom duration-300">
+        {saveError && <p role="alert" className="mx-5 mt-2 text-sm text-[#9A4C3D]">{saveError}</p>}
         {/* Grab Handle */}
         <div
           className="w-10 h-1.5 bg-[#D8D4CC] rounded-full mx-auto mt-2.5 mb-1 cursor-pointer hover:bg-[#8C887B] transition-colors"
@@ -497,6 +507,12 @@ function EditGarmentSheet({
             </div>
           </div>
 
+          <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary><div className="mt-2 grid grid-cols-2 gap-2">
+            {DETAIL_FIELDS.filter(key => key !== "subCategory").map(key => <label key={key} className="text-xs">
+              {key === "secondaryColor" ? "Secondary color" : key}
+              <input className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" value={details[key] ?? ""} onChange={e => setDetails({ ...details, [key]: e.target.value })} />
+            </label>)}
+          </div></details>
           {/* Danger Zone: Delete Garment */}
           <div className="pt-2 border-t border-[#EAE7E1]">
             {!showDeleteConfirm ? (
