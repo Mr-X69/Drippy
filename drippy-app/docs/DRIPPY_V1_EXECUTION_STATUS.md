@@ -37,8 +37,8 @@ No blocking error at this checkpoint. Extend the browser suite with mocked garme
 - Rest status is independent of occasion. Manual assignment remains available, persists after reload, and locks the outfit for future automatic runs. Legacy assignments default to locked. Older records that already overwrote the occasion with `rest` use the weekday default when resumed.
 - Browser testing found the navigation overlay could intercept manual drawer selections. The drawer now sits above navigation and uses keyboard-accessible garment buttons.
 - Verification passed with 85 Vitest cases, 12 production Chromium cases, lint, TypeScript, production build, and diff whitespace. See the QA report for screenshot locations.
-- Milestone parent on resume was `955cbcb`. The milestone commit records the integrated earlier V1 prerequisites and these changes.
+- Milestone parent on resume was `955cbcb`. Commit `a0697e1` records the integrated earlier V1 prerequisites and these changes.
 
 ## Next V1 work
 
-Use dated forecasts for corresponding Planner days while retaining the current-weather fallback. Complete the coverage matrix for backup restore and remaining release flows. The planner's repeat handling ranks a weekday at a time and does not globally reassign chosen outfits across mixed occasions.
+Use dated forecasts for corresponding Planner days while retaining the current-weather fallback. The next QA task verified browser backup download, confirmation dismissal, and accepted restoration on both viewports. The full Chromium suite now passes 14 cases. Complete the remaining release flows. The planner's repeat handling ranks a weekday at a time and does not globally reassign chosen outfits across mixed occasions.

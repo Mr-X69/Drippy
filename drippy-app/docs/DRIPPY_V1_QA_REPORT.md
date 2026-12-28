@@ -10,7 +10,7 @@
 | Production build | Pass on Next.js 16.5.2 |
 | npm audit | Zero advisories reported |
 | Diff whitespace | Pass |
-| Playwright production build | 12 passed, six scenarios each on desktop and 390 × 844 mobile Chromium |
+| Playwright production build | 14 passed, seven scenarios each on desktop and 390 × 844 mobile Chromium |
 
 The fake IndexedDB suite checks startup preservation, deletion cascades, both planner write/delete orderings, stale saved-look writes, planner role mismatches, backup round trips, and restore rollback. The root layout test uses a React rendering harness. Browser coverage uses disposable contexts and synthetic fixtures.
 
@@ -18,7 +18,7 @@ The browser smoke test checks that a populated database without the legacy purge
 
 ## Release verification still open
 
-Complete intake and Planner browser scenarios, measure performance in the production build, inspect all responsive states, and qualify the remaining optional provider routes. No real wardrobe, live Gemini, or live try-on verification was performed.
+Expand browser coverage beyond the completed intake, Planner, and backup scenarios, measure performance in the production build, inspect all responsive states, and qualify the remaining optional provider routes. No real wardrobe, live Gemini, or live try-on verification was performed.
 
 ## Garment intake and Planner evidence
 
@@ -26,3 +26,5 @@ Complete intake and Planner browser scenarios, measure performance in the produc
 - Planner covered seven distinct looks from eight compatible combinations, single-day replacement, locked assignments, repeat reporting with one eligible look, and manual editing during Rest Day across reloads.
 - Intake and Rest Day screenshots from both builds were inspected. Playback artifacts are ignored by Git under `test-results` as `intake.png` and `planner-rest.png`.
 - Weather was mocked. Planner still uses one current observation when generating the week. No real wardrobe data or provider calls were used.
+
+- Backup browser verification confirmed JSON download, dismissal preserving edits, and explicit acceptance restoring the original record. Preview screenshots are named `backup-preview.png`.
