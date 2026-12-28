@@ -321,14 +321,14 @@ export async function seedInitialWardrobeIfEmpty(): Promise<WardrobeItem[]> {
 }
 
 // Explicit manual action: only called when user deliberately requests sample data
-export async function loadSampleWardrobe(): Promise<WardrobeItem[]> {
+export async function loadSampleWardrobe(returnInventory = true): Promise<WardrobeItem[]> {
   return db.transaction("rw", db.wardrobe_items, async () => {
     const samplesToInsert = INITIAL_GARMENTS.map((g) => ({
       ...g,
       isSample: true,
     }));
     await db.wardrobe_items.bulkAdd(samplesToInsert);
-    return await db.wardrobe_items.toArray();
+    return returnInventory ? db.wardrobe_items.toArray() : [];
   });
 }
 
@@ -365,6 +365,22 @@ export function isSampleGarment(item: WardrobeItem): boolean {
   return KNOWN_LEGACY_SAMPLE_PHOTO_IDS.some((id) => item.imageUrl.includes(id));
 }
 
+// A single snapshot without retaining a live-query cache of full records.
+export function visitWardrobe(visit: (row: WardrobeItem) => void) {
+  const table = db.wardrobe_items;
+  return db.transaction("r", table, async () => {
+    const limit = 32;
+    let last: number | undefined;
+    for (;;) {
+      const range = last === undefined ? table.toCollection() : table.where(":id").above(last);
+      const rows: WardrobeItem[] = await range.limit(limit).toArray();
+      rows.forEach(visit);
+      if (rows.length < limit) break;
+      last = rows[rows.length - 1].id!;
+    }
+  });
+}
+
 export interface WardrobeAuditReport {
   total: number;
   genuine: WardrobeItem[];
@@ -376,11 +392,11 @@ export interface WardrobeAuditReport {
 /**
  * Inspects all records in Dexie and categorizes them safely
  */
-export async function auditWardrobeRecords(): Promise<WardrobeAuditReport> {
+export async function auditWardrobeRecords(includeImages = true): Promise<WardrobeAuditReport> {
   if (!isStorageAvailable()) {
     return { total: 0, genuine: [], legacySamples: [], duplicateSamples: [], mislabeledImageSamples: [] };
   }
-  const all = await db.wardrobe_items.toArray();
+  let total = 0;
   const genuine: WardrobeItem[] = [];
   const legacySamples: WardrobeItem[] = [];
   const duplicateSamples: WardrobeItem[] = [];
@@ -388,10 +404,12 @@ export async function auditWardrobeRecords(): Promise<WardrobeAuditReport> {
 
   const seenUrls = new Set<string>();
 
-  for (const item of all) {
+  await visitWardrobe(item => {
+    total++;
+    const entry = includeImages ? item : { ...item, imageUrl: "" };
     if (!isSampleGarment(item)) {
-      genuine.push(item);
-      continue;
+      genuine.push(entry);
+      return;
     }
 
     const isMislabeled =
@@ -400,19 +418,19 @@ export async function auditWardrobeRecords(): Promise<WardrobeAuditReport> {
       item.imageUrl.includes("photo-1584735935682-2f2b69dff9d2");   // dumbbells
 
     if (isMislabeled) {
-      mislabeledImageSamples.push(item);
+      mislabeledImageSamples.push(entry);
     }
 
     if (seenUrls.has(item.imageUrl)) {
-      duplicateSamples.push(item);
+      duplicateSamples.push(entry);
     } else {
       seenUrls.add(item.imageUrl);
-      legacySamples.push(item);
+      legacySamples.push(entry);
     }
-  }
+  });
 
   return {
-    total: all.length,
+    total,
     genuine,
     legacySamples,
     duplicateSamples,
@@ -425,7 +443,7 @@ export async function auditWardrobeRecords(): Promise<WardrobeAuditReport> {
  */
 export async function pruneDuplicateSamples(): Promise<{ removedCount: number; remainingCount: number }> {
   return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
-    const audit = await auditWardrobeRecords();
+    const audit = await auditWardrobeRecords(false);
     const idsToDelete = audit.duplicateSamples
       .map((item) => item.id)
       .filter((id): id is number => typeof id === "number");
@@ -444,7 +462,7 @@ export async function pruneDuplicateSamples(): Promise<{ removedCount: number; r
  */
 export async function sanitizeMislabeledSampleImages(): Promise<number> {
   return db.transaction("rw", db.wardrobe_items, async () => {
-    const audit = await auditWardrobeRecords();
+    const audit = await auditWardrobeRecords(false);
     let updatedCount = 0;
     for (const item of audit.mislabeledImageSamples) {
       if (item.id) {
@@ -465,7 +483,7 @@ export async function sanitizeMislabeledSampleImages(): Promise<number> {
  */
 export async function purgeAllLegacySamples(): Promise<{ removedCount: number; genuinePreservedCount: number }> {
   return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
-    const audit = await auditWardrobeRecords();
+    const audit = await auditWardrobeRecords(false);
     const idsToDelete = [...audit.legacySamples, ...audit.duplicateSamples]
       .map((item) => item.id)
       .filter((id): id is number => typeof id === "number");

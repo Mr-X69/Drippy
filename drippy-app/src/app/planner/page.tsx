@@ -2,7 +2,7 @@
 
 import ModalSheet from "@/components/ModalSheet";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
-import Image from "next/image";
+import GarmentImage from "@/components/GarmentImage";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
-  db,
   setPlanSlotPiece,
   setDayOccasion,
   setDayRestStatus,
@@ -41,7 +40,7 @@ import {
   type RecommendationMode,
 } from "@/lib/outfit-engine";
 import { curatePlanner, defaultOccasion, isPlanLocked, togglePlanLock } from "@/lib/weekly-planner";
-import { getNeutralPlaceholder } from "@/lib/placeholders";
+import { readPlannerSnapshot, readPickerMetadata } from "@/lib/wardrobe-index";
 import { forecastOnDate, getPlannerForecast, plannerCalendar, subscribeWeatherLocation,
   type PlannerForecast } from "@/lib/weather";
 import { cn } from "@/lib/utils";
@@ -153,36 +152,13 @@ export default function WeeklyPlannerPage() {
     };
   },[forecastAttempt]);
 
-  // Read all wardrobe items live from Dexie
-  const liveWardrobeItems = useLiveQuery(
-    () => db.wardrobe_items.toArray(),
-    []
-  );
-
-  // Read all planned slots live from Dexie
-  const livePlannedSlots = useLiveQuery(
-    () => db.planned_slots.toArray(),
-    []
-  );
-
-  // Map of wardrobe items by ID for O(1) lookup
-  const itemsById = useMemo(() => {
-    const map = new Map<number, WardrobeItem>();
-    (liveWardrobeItems ?? []).forEach((item) => {
-      if (item.id) map.set(item.id, item);
-    });
-    return map;
-  }, [liveWardrobeItems]);
-
-  // Clean wardrobe items where laundryStatus !== "in_wash"
-  const cleanWardrobeItems = useMemo(() => {
-    return (liveWardrobeItems ?? []).filter((item) => {
-      const inWash =
-        item.laundryStatus === "in_wash" ||
-        (item as unknown as { inLaundry?: boolean }).inLaundry === true;
-      return !inWash;
-    });
-  }, [liveWardrobeItems]);
+  const snapshot = useLiveQuery(readPlannerSnapshot, []);
+  const livePlannedSlots = snapshot?.slots;
+  const itemsById = useMemo(() => new Map(snapshot?.items.map(item => [item.id, item])), [snapshot]);
+  const picker = useLiveQuery(async () => {
+    if (!drawerOpen) return;
+    return { role: activeSlotRole, items: await readPickerMetadata(activeSlotRole) };
+  }, [drawerOpen, activeSlotRole]);
 
   // Active day config
   const currentDayConfig = useMemo(() => {
@@ -400,26 +376,8 @@ export default function WeeklyPlannerPage() {
 
   // Drawer items
   const drawerItems = useMemo(() => {
-    let pool = cleanWardrobeItems;
-
-    if (activeSlotRole === "one_piece") {
-      pool = pool.filter((item) => {
-        const cat = item.category.toLowerCase();
-        return (
-          cat === "one-piece" ||
-          cat === "dresses" ||
-          cat === "one_piece" ||
-          cat === "dress"
-        );
-      });
-    } else if (activeSlotRole === "shoes") {
-      pool = pool.filter((item) => item.category.toLowerCase() === "shoes");
-    } else if (activeSlotRole === "outerwear") {
-      pool = pool.filter((item) => item.category.toLowerCase() === "outerwear");
-    } else {
-      pool = pool.filter((item) => item.category.toLowerCase() === activeSlotRole.toLowerCase());
-    }
-
+    if (!drawerOpen || picker?.role !== activeSlotRole) return undefined;
+    let pool = picker.items;
     if (activeSlotTrack === "gym") {
       pool = pool.filter((item) => {
         const tags = (item.tags || []).map((t) => t.toLowerCase());
@@ -429,7 +387,7 @@ export default function WeeklyPlannerPage() {
     }
 
     return pool;
-  }, [cleanWardrobeItems, activeSlotRole, activeSlotTrack]);
+  }, [drawerOpen, picker, activeSlotRole, activeSlotTrack]);
 
   // Render a garment card or missing/in-wash card
   const renderPieceCard = (
@@ -492,13 +450,7 @@ export default function WeeklyPlannerPage() {
       return (
         <div className="flex-1 flex flex-col bg-[#FFFFFF] rounded-2xl p-2 border border-slate-300 opacity-60 relative group">
           <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#F0EDE6] mb-1.5 grayscale">
-            <Image
-              src={item.imageUrl?.trim() ? item.imageUrl : getNeutralPlaceholder(item.category, item.color)}
-              alt={item.name}
-              fill
-              unoptimized
-              className="object-cover"
-            />
+            <GarmentImage item={item} grid />
             <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-slate-800 text-[8px] font-bold uppercase tracking-wider text-[#F9F8F6]">
               In Laundry
             </span>
@@ -523,13 +475,7 @@ export default function WeeklyPlannerPage() {
     return (
       <div className="flex-1 flex flex-col bg-[#FFFFFF] rounded-2xl p-2 border border-[#EAE7E1] shadow-2xs group hover:border-[#2D3A2F]/30 transition-all">
         <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#F0EDE6] mb-1.5">
-          <Image
-            src={item.imageUrl?.trim() ? item.imageUrl : getNeutralPlaceholder(item.category, item.color)}
-            alt={item.name}
-            fill
-            unoptimized
-            className="object-cover group-hover:scale-105 transition-transform duration-300"
-          />
+          <GarmentImage item={item} grid />
           <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-[#1A1A1A]/80 backdrop-blur-md text-[8px] font-bold uppercase tracking-wider text-[#F9F8F6]">
             {roleMeta.label}
           </span>
@@ -1121,7 +1067,7 @@ export default function WeeklyPlannerPage() {
             </div>
 
             {/* Clean Garment Grid */}
-            {drawerItems.length === 0 ? (
+            {!drawerItems ? <p role="status">Loading garments…</p> : drawerItems.length === 0 ? (
               <div className="py-12 text-center flex flex-col items-center">
                 <div className="w-10 h-10 rounded-full bg-[#EFECE6] flex items-center justify-center text-[#8C887B] mb-2">
                   <Layers size={18} />
@@ -1146,14 +1092,7 @@ export default function WeeklyPlannerPage() {
                     className="flex flex-col p-2.5 rounded-2xl bg-[#FFFFFF] shadow-[0_2px_12px_rgba(0,0,0,0.02)] cursor-pointer transition-all hover:ring-1 hover:ring-[#2D3A2F] active:scale-95 group border border-[#EAE7E1]"
                   >
                     <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#F0EDE6] mb-2">
-                      <Image
-                        src={item.imageUrl?.trim() ? item.imageUrl : getNeutralPlaceholder(item.category, item.color)}
-                        alt={item.name}
-                        fill
-                        unoptimized
-                        sizes="(max-width: 448px) 50vw, 200px"
-                        className="object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
+                      <GarmentImage item={item} grid />
                       <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-full bg-[#F9F8F6]/90 backdrop-blur-md text-[8px] font-bold tracking-wider uppercase text-[#1A1A1A]">
                         {item.category}
                       </span>

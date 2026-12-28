@@ -21,7 +21,11 @@ export function SavedLooks({looks, items}: {looks?: Outfit[]; items?: WardrobeIt
     const garments = await db.wardrobe_items.bulkGet(ids);
     return {id:opened,garments:garments.filter(item => item !== undefined)};
   },[items,opened,ids]);
-  const byId = new Map((items ?? (loaded?.id === opened ? loaded?.garments : undefined) ?? []).map(item => [item.id,item]));
+  const source = items ?? (loaded?.id === opened ? loaded?.garments : undefined);
+  const garments = openedLook?.itemIds.flatMap(id => {
+    const garment = source?.find(item => item.id === id);
+    return garment ? [garment] : [];
+  }) ?? [];
   async function act(work: () => Promise<string>) {
     setBusy(true);
     try {setMessage(await work());}
@@ -33,7 +37,6 @@ export function SavedLooks({looks, items}: {looks?: Outfit[]; items?: WardrobeIt
     {!looks ? <p>Loading saved looks…</p> : !looks.length && <p>Save an outfit from Home or Style Lab to start your collection.</p>}
     {looks?.map(look => {
       const id = look.id!;
-      const garments = look.itemIds.map(itemId => byId.get(itemId)).filter(item => item !== undefined);
       const missing = (look.removedItemCount ?? 0) + look.itemIds.length - garments.length;
       return <article key={id} className="space-y-3 rounded-2xl bg-[#faf7f0] p-3">
         <button type="button" className="w-full break-words text-left font-medium" aria-expanded={opened === id}

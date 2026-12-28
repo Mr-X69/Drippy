@@ -1,5 +1,5 @@
 import {normalizeCategoryToRole} from "./outfit-engine";
-import {db, planGarmentRoles, type WardrobeItem, type Outfit, type PlanSlot} from "./db";
+import {db, visitWardrobe, planGarmentRoles, type WardrobeItem, type Outfit, type PlanSlot} from "./db";
 import {getConfiguredLocation, type ConfiguredLocation} from "./weather";
 
 interface Backup {version:1; wardrobe:WardrobeItem[]; outfits:Outfit[]; slots:PlanSlot[]; location:ConfiguredLocation|null}
@@ -9,6 +9,29 @@ export async function exportBackup(): Promise<Backup> {
     slots:await db.planned_slots.toArray(), location:getConfiguredLocation(),
   }));
 }
+// Keep the v1 JSON shape and one consistent database snapshot without
+// holding every original plus one inventory-sized JSON string in JS.
+export function exportBackupBlob(): Promise<Blob> {
+  return db.transaction("r", db.tables, async () => {
+    const parts: BlobPart[] = ['{"version":1,"wardrobe":['];
+    let pending: string[] = [];
+    let first = true;
+    await visitWardrobe(row => {
+      if (!first) pending.push(",");
+      first = false;
+      pending.push(JSON.stringify(row));
+      if (pending.length >= 63) {
+        parts.push(new Blob(pending));
+        pending = [];
+      }
+    });
+    parts.push(...pending, '],"outfits":', JSON.stringify(await db.outfits.toArray()),
+      ',"slots":', JSON.stringify(await db.planned_slots.toArray()),
+      ',"location":', JSON.stringify(getConfiguredLocation()), "}");
+    return new Blob(parts, { type: "application/json" });
+  });
+}
+
 function record(value: unknown): value is Record<string,unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

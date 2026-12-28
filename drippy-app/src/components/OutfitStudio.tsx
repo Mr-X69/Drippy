@@ -1,5 +1,6 @@
 "use client";
 
+import { readWardrobeMetadata } from "@/lib/wardrobe-index";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -89,7 +90,7 @@ function Studio({items, look, initialAnchorId}: {items:WardrobeItem[]; look?:Out
 }
 
 export default function OutfitStudio({initialAnchorId = 0, lookId = 0}: {initialAnchorId?:number;lookId?:number}) {
-  const items = useLiveQuery(() => db.wardrobe_items.toArray());
+  const items = useLiveQuery(readWardrobeMetadata);
   const looks = useLiveQuery(() => db.outfits.orderBy("createdAt").reverse().toArray());
   if (!items || (lookId && !looks)) return <h1 className="p-4 font-serif text-3xl">Loading Style Lab…</h1>;
   const look = looks?.find(entry => entry.id === lookId);

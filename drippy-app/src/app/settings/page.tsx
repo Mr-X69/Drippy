@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 
 export default function SettingsPage() {
   const [isResetting, setIsResetting] = useState(false);
+  const [auditLimit, setAuditLimit] = useState(50);
   const [auditReport, setAuditReport] = useState<WardrobeAuditReport | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -60,7 +61,7 @@ export default function SettingsPage() {
 
   const refreshAudit = async () => {
     try {
-      const report = await auditWardrobeRecords();
+      const report = await auditWardrobeRecords(false);
       setAuditReport(report);
     } catch (err) {
       console.error("Failed to run wardrobe audit:", err);
@@ -69,12 +70,16 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let isMounted = true;
-    auditWardrobeRecords().then((report) => {
+    auditWardrobeRecords(false).then((report) => {
       if (isMounted) {
         setAuditReport(report);
       }
-    });
+    }).catch(err => console.error("Failed to run wardrobe audit:", err));
+    return () => { isMounted = false; };
+  }, []);
 
+  useEffect(() => {
+    let isMounted = true;
     if (configuredLoc && configuredLoc.type === "manual" && typeof configuredLoc.latitude === "number") {
       fetchCurrentWeather(configuredLoc.latitude, configuredLoc.longitude)
         .then((w) => {
@@ -213,7 +218,7 @@ export default function SettingsPage() {
   const handleLoadSamples = async () => {
     setIsResetting(true);
     try {
-      await loadSampleWardrobe();
+      await loadSampleWardrobe(false);
       await refreshAudit();
       setToastMessage("Sample curated pieces added to wardrobe.");
       setTimeout(() => setToastMessage(null), 3000);
@@ -234,7 +239,7 @@ export default function SettingsPage() {
     try {
       await db.transaction("rw", db.wardrobe_items, db.outfits, db.planned_slots, async () => {
         await clearWardrobeAndPlannerData();
-        await loadSampleWardrobe();
+        await loadSampleWardrobe(false);
       });
       await refreshAudit();
       setToastMessage("Wardrobe reset to curated editorial defaults.");
@@ -557,12 +562,17 @@ export default function SettingsPage() {
               <span className="text-[9px] font-bold uppercase tracking-wider text-[#2D3A2F]">
                 Protected Genuine User Pieces ({auditReport.genuine.length}):
               </span>
-              {auditReport.genuine.map((g) => (
+              {auditReport.genuine.slice(0, auditLimit).map((g) => (
                 <div key={g.id} className="flex items-center justify-between text-[11px] text-[#1A1A1A]">
                   <span className="font-semibold">{g.name}</span>
                   <span className="text-[10px] text-[#8C887B]">{g.brand || "Unassigned"} • {g.category}</span>
                 </div>
               ))}
+              {auditReport.genuine.length > auditLimit && (
+                <button type="button" className="py-2 underline" onClick={() => setAuditLimit(n => n + 50)}>
+                  Show more garments
+                </button>
+              )}
             </div>
           )}
 

@@ -1,3 +1,4 @@
+import { readWardrobeMetadata } from "@/lib/wardrobe-index";
 import { db, setFullPlanOutfit, type DayOfWeek, type PlanSlot } from "./db";
 import { generateDeterministicOutfit, type OutfitOccasion, type RecommendationMode } from "./outfit-engine";
 import type { DailyForecast } from "./weather";
@@ -26,7 +27,7 @@ const signature = (ids: number[]) => ids.slice().sort((a,b) => a-b).join(",");
 
 export async function curatePlanner(forecasts: Partial<Record<DayOfWeek,DailyForecast>> | null, selectedDay?: DayOfWeek, mode: RecommendationMode = "everyday") {
   return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
-    const inventory = await db.wardrobe_items.toArray();
+    const inventory = await readWardrobeMetadata();
     const slots = (await db.planned_slots.toArray()).filter(slot => slot.track === "campus");
     const history = slots
       .filter(slot => selectedDay ? slot.day !== selectedDay : isPlanLocked(slot) || slot.isRestDay || slot.occasion === "rest")

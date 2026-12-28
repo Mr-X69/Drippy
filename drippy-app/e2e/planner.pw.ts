@@ -27,9 +27,10 @@ test("rotates outfits, regenerates one day, and preserves manual assignments on 
       const tx = db.transaction("wardrobe_items","readwrite");
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); reject(tx.error); };
+      const photo = document.createElement("canvas").toDataURL();
       for (const [i, category] of ["tops","tops","bottoms","bottoms","shoes","shoes"].entries()) {
         tx.objectStore("wardrobe_items").add({id:i+1, name: "Planner garment " + (i+1), category,
-          color:i%2 ? "#222222" : "#FFFFFF", tags:[], season:[], imageUrl:"", favorite:false, createdAt:i});
+          color:i%2 ? "#222222" : "#FFFFFF", tags:[], season:[], imageUrl:photo + "#" + (i+1), favorite:false, createdAt:i});
       }
     };
   }));
@@ -38,6 +39,9 @@ test("rotates outfits, regenerates one day, and preserves manual assignments on 
   await page.getByRole("button",{name:"Curate Week"}).click();
   await expect(page.getByText("Curated 7 days.")).toBeVisible();
   const initial = await slots(page);
+  const top = initial.find(slot => slot.day === "Mon")!.topId;
+  const image = page.getByAltText("Planner garment " + top, {exact:true});
+  await expect(image).toHaveAttribute("src", new RegExp("^data:image/png;.*#" + top + "$"));
   expect(new Set(initial.map(slot => slot.itemIds.join(","))).size).toBe(7);
   await page.getByLabel("Recommendation mode").selectOption("creative");
   await page.getByRole("button",{name:"Curate Day"}).click();

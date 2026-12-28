@@ -1,18 +1,55 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from "react";
+import { liveQuery } from "dexie";
 import { db, type WardrobeItem } from "@/lib/db";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 
 type Props = { item: WardrobeItem; grid?: boolean };
 
+// Multiple outfits can show the same garment. Keep a single live read
+// per ID and release its payload as soon as the last photo unmounts.
+const photos = new Map<number, {
+  url: string;
+  listeners: Set<() => void>;
+  stop: () => void;
+}>();
+
+function usePhoto(item: WardrobeItem) {
+  const id = item.imageUrl ? undefined : item.id;
+  const subscribe = useCallback((notify: () => void) => {
+    if (!id) return () => {};
+    let entry = photos.get(id);
+    if (!entry) {
+      const listeners = new Set<() => void>();
+      const subscription = liveQuery(async () => (await db.wardrobe_items.get(id))?.imageUrl ?? "")
+        .subscribe({
+          next(url) {
+            const current = photos.get(id);
+            if (current?.listeners !== listeners) return;
+            current.url = url;
+            listeners.forEach(listener => listener());
+          },
+          error(error) { console.error("Could not load garment photo", error); },
+        });
+      entry = { url: "", listeners, stop: () => subscription.unsubscribe() };
+      photos.set(id, entry);
+    }
+    entry.listeners.add(notify);
+    return () => {
+      entry.listeners.delete(notify);
+      if (!entry.listeners.size) {
+        entry.stop();
+        photos.delete(id);
+      }
+    };
+  }, [id]);
+  return useSyncExternalStore(subscribe, () => id ? photos.get(id)?.url ?? "" : item.imageUrl, () => item.imageUrl);
+}
+
 function Photo({ item, grid }: Props) {
-  const source = useLiveQuery(async () => {
-    if (item.imageUrl || !item.id) return item.imageUrl;
-    return (await db.wardrobe_items.get(item.id))?.imageUrl ?? "";
-  }, [item.id, item.imageUrl], item.imageUrl);
+  const source = usePhoto(item);
   const [failed, setFailed] = useState<string>();
   const fallback = getNeutralPlaceholder(item.category, item.color);
   return <Image unoptimized fill loading="lazy" decoding="async"

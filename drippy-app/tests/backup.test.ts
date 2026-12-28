@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, expect, it, vi } from "vitest";
 import { db, INITIAL_GARMENTS, saveLook, setFullPlanOutfit } from "@/lib/db";
-import { exportBackup, restoreBackup } from "@/lib/backup";
+import { exportBackup, exportBackupBlob, restoreBackup } from "@/lib/backup";
 
 beforeEach(async () => {
   await db.delete();
@@ -37,4 +37,18 @@ it("rolls back replacement if an insert fails after tables have been cleared", a
   } finally {
     add.mockRestore();
   }
+});
+
+it("round trips every image and reference through the version 1 download across batches", async () => {
+  await db.wardrobe_items.bulkAdd(Array.from({length: 2000}, (_, i) => ({
+    ...INITIAL_GARMENTS[0], id: i + 3, name: "Piece " + i + " 🧥",
+    imageUrl: "data:image/jpeg;base64," + "a".repeat(4096) + "#" + i,
+  })));
+  const expected = await exportBackup();
+  const download = await exportBackupBlob();
+  expect(download.type).toBe("application/json");
+  const parsed = JSON.parse(await download.text());
+  expect(parsed).toEqual(expected);
+  await restoreBackup(parsed);
+  expect(await exportBackup()).toEqual(expected);
 });
