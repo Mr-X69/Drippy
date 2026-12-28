@@ -1,6 +1,6 @@
 import { describeColor, hueDistance, type PaletteFamily } from "./colors";
 import type { WardrobeItem } from "./db";
-import type { WeatherData } from "./weather";
+import type { OutfitWeather } from "./weather";
 
 export type OutfitOccasion =
   | "casual"
@@ -254,24 +254,39 @@ function scoreFormality(pieces: FormalityEvidence[], occasion: OutfitOccasion) {
  */
 export function evaluateWeatherSuitability(
   pieces: WardrobeItem[],
-  weather: WeatherData | null
+  weather: OutfitWeather | null
 ): { score: number; reasoning: string } {
   return scoreWeather(pieces.map(weatherFeatures),weather);
 }
 
 function weatherFeatures(item: WardrobeItem) {
-  const outerwear = normalizeCategoryToRole(item.category,item.subCategory) === "outerwear";
+  const role = normalizeCategoryToRole(item.category,item.subCategory);
   const text = [item.name,item.subCategory,...item.tags].join(" ").toLowerCase();
   return {
-    outerwear,
+    outerwear: role === "outerwear",
     shorts: /\bshorts\b/.test(text),
     warm: /\b(overcoat|winter)\b/.test(text) || (item.season ?? []).includes("winter"),
-    waterproof: outerwear && /\b(waterproof|water.resistant|raincoat)\b/.test(text),
+    waterproof: role === "outerwear" && /\b(waterproof|water.resistant|raincoat)\b/.test(text),
+    rainFootwear: role === "footwear" && /\b(waterproof|water.resistant|rain boots?)\b/.test(text),
+    vulnerableFootwear: role === "footwear" && /\b(suede|canvas|sandals?|open.toe|flip.flops?)\b/.test(text),
+    exposed: /\b(sleeveless|strapless|open.toe|sandals?)\b/.test(text),
+    windproof: role === "outerwear" && /\b(windproof|windbreaker)\b/.test(text),
     breathable: /\b(linen|breathable|lightweight)\b/.test(text),
   };
 }
 
-function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: WeatherData | null) {
+function isWetWeather(weather: OutfitWeather) {
+  return weather.category === "rain" || weather.category === "thunderstorm" ||
+    ("date" in weather ? (weather.rainfall ?? 0) > 0 || (weather.precipitationProbability ?? 0) >= 60 :
+      weather.precipitation > 0);
+}
+
+function temperatures(weather: OutfitWeather) {
+  return "date" in weather ? {low:weather.minTemperature,high:weather.maxTemperature} :
+    {low:weather.temperature,high:weather.temperature};
+}
+
+function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: OutfitWeather | null) {
   if (!weather) {
     return {
       score: 15,
@@ -279,11 +294,8 @@ function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: Wea
     };
   }
 
-  const temp = weather.temperature;
-  const isRaining =
-    weather.category === "rain" ||
-    weather.category === "thunderstorm" ||
-    (weather.precipitation !== undefined && weather.precipitation > 0);
+  const {low,high} = temperatures(weather);
+  const isRaining = isWetWeather(weather);
   let score = 15;
   const notes: string[] = [];
 
@@ -294,31 +306,38 @@ function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: Wea
   const breathable = pieces.some(p => p.breathable);
 
   // Hot weather (> 25°C)
-  if (temp > 25) {
+  if (high > 25) {
     if (hasHeavyLayer) {
       score -= 10;
-      notes.push(`Heavy outerwear penalised in warm heat (${temp}°C).`);
+      notes.push(`Recorded cold-weather pieces are less suitable in heat (${high}°C).`);
     } else {
       score += breathable ? 3 : 1;
-      notes.push(breathable ? "Lightweight & breathable fabric is recorded for warm weather." : "No heavy layer identified in warm conditions.");
+      notes.push(breathable ? `Lightweight & breathable fabric is recorded for ${high}°C.` : `No cold-weather pieces identified at ${high}°C.`);
     }
-  } else if (temp < 16) {
+  }
+  if (low < 16) {
     // Cold weather (< 16°C)
     if (hasShorts) {
       score -= 10;
-      notes.push(`Shorts discouraged in cool weather (${temp}°C).`);
+      notes.push(`Shorts discouraged in cool weather (${low}°C).`);
     }
     if (hasOuterwear || hasHeavyLayer) {
       score += hasHeavyLayer ? 5 : 1;
-      notes.push(`An extra layer is useful in cool conditions (${temp}°C).`);
+      notes.push(`An extra layer is useful in cool conditions (${low}°C).`);
     } else {
-      notes.push(`At ${temp}°C, consider adding an outer layer.`);
+      notes.push(`At ${low}°C, consider adding an outer layer.`);
     }
-  } else {
-    notes.push(`Temperate conditions at ${temp}°C.`);
   }
+  if (low >= 16 && high <= 25) notes.push("Temperate conditions.");
 
   if (isRaining) {
+    if (pieces.some(p => p.rainFootwear)) {
+      score += 3;
+      notes.push("Footwear has recorded rain protection.");
+    } else if (pieces.some(p => p.vulnerableFootwear)) {
+      score -= 7;
+      notes.push("The selected footwear may be unsuitable in wet conditions.");
+    }
     if (waterproof) {
       score += 5;
       notes.push("Recorded rain protection on the outer layer.");
@@ -327,6 +346,16 @@ function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: Wea
       notes.push("Includes outerwear for rain; check its water resistance.");
     } else {
       notes.push("Rainy weather detected; consider carrying an umbrella or water-resistant layer.");
+    }
+  }
+
+  if ((weather.windSpeed ?? 0) >= 30) {
+    if (pieces.some(p => p.windproof)) {
+      score += 3;
+      notes.push("A recorded wind-resistant layer offers coverage.");
+    } else if (pieces.some(p => p.exposed)) {
+      score -= 4;
+      notes.push("Exposed pieces offer less coverage in strong wind.");
     }
   }
 
@@ -397,7 +426,7 @@ function isAvailable(item: WardrobeItem) {
 type OutfitOptions = {
   inventory: WardrobeItem[];
   occasion?: OutfitOccasion;
-  weather?: WeatherData | null;
+  weather?: OutfitWeather | null;
   anchorItemId?: number;
   requiredItemIds?: number[];
   allowedRoles?: GarmentRole[];
@@ -438,12 +467,17 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   for (const id of previousOutfits.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
   const useCount = (p: WardrobeItem) => counts.get(p.id!) ?? 0;
   const weatherPriority = (item: WardrobeItem) => {
-    if (!weather || roleOf(item) !== "outerwear") return 0;
-    const text = [item.name,item.subCategory,...item.tags].join(" ");
-    const warm = /overcoat|winter/i.test(text) || (item.season ?? []).includes("winter");
-    const waterproof = /\b(waterproof|water.resistant|raincoat)\b/i.test(text);
-    const rain = weather.category === "rain" || weather.category === "thunderstorm" || weather.precipitation > 0;
-    return (rain && waterproof ? 2 : 0) + (warm ? weather.temperature < 16 ? 1 : weather.temperature > 25 ? -1 : 0 : 0);
+    if (!weather) return 0;
+    const role = roleOf(item);
+    if (role !== "outerwear" && role !== "footwear") return 0;
+    const features = weatherFeatures(item);
+    if (role === "footwear") {
+      return isWetWeather(weather) ? features.rainFootwear ? 2 : features.vulnerableFootwear ? -2 : 0 : 0;
+    }
+    const {low,high} = temperatures(weather);
+    return (isWetWeather(weather) && features.waterproof ? 2 : 0) +
+      ((weather.windSpeed ?? 0) >= 30 && features.windproof ? 2 : 0) +
+      (features.warm ? low < 16 ? 1 : high > 25 ? -1 : 0 : 0);
   };
   const pools = new Map<GarmentRole, WardrobeItem[]>();
   for (const p of clean) {
@@ -569,8 +603,7 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   if (!best && occasion !== "gym" && !locked.has("footwear")) {
     for (const base of bases) consider(base,undefined);
   }
-  const wantsLayer = mode === "creative" || Boolean(weather && (weather.temperature < 16 ||
-    weather.category === "rain" || weather.category === "thunderstorm" || weather.precipitation > 0));
+  const wantsLayer = mode === "creative" || Boolean(weather && (temperatures(weather).low < 16 || isWetWeather(weather) || (weather.windSpeed ?? 0) >= 30));
   // Add compatible optional pieces to a bounded set of cores.
   for (const {base,shoe,rank} of finalists) {
     let selectedLayer: WardrobeItem | undefined;

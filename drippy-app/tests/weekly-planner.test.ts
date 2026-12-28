@@ -51,3 +51,20 @@ it("keeps the original occasion and permits manual edits throughout a rest day",
   await setDayRestStatus("Mon", "campus", false);
   expect((await plan())[0]).toMatchObject({ occasion: "dinner", isRestDay: false, itemIds: [1, 3] });
 });
+
+it("applies each weekday forecast and scores unforecast days without weather", async () => {
+  const forecast = {
+    date:"2026-03-11", minTemperature:6, maxTemperature:12, weatherCode:63,
+    category:"rain" as const, condition:"Moderate Rain", precipitationProbability:90, rainfall:6, windSpeed:35,
+  };
+  await db.wardrobe_items.add({...INITIAL_GARMENTS[0],id:10,category:"outerwear",
+    name:"Waterproof windbreaker",subCategory:undefined, tags:[],season:[],color:"Black",favorite:false});
+  await curatePlanner({Wed:forecast, Thu:{...forecast,date:"2026-03-12",minTemperature:21,maxTemperature:33,
+    category:"clear",weatherCode:0,condition:"Clear Sky",rainfall:0,windSpeed:5,precipitationProbability:0}});
+  const slots = await plan();
+  const wed = slots.find(slot => slot.day === "Wed");
+  expect(wed).toMatchObject({outerwearId:10});
+  expect(wed?.reasoning).toContain("rain protection");
+  expect(slots.find(slot => slot.day === "Thu")?.reasoning).toContain("33°C");
+  expect(slots.find(slot => slot.day === "Mon")?.reasoning).toContain("Weather suitability is unverified");
+});

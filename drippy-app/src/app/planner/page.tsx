@@ -41,7 +41,8 @@ import {
 } from "@/lib/outfit-engine";
 import { curatePlanner, defaultOccasion, isPlanLocked, togglePlanLock } from "@/lib/weekly-planner";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
-import { getLiveWeather, type WeatherData } from "@/lib/weather";
+import { forecastOnDate, getPlannerForecast, plannerCalendar, subscribeWeatherLocation,
+  type PlannerForecast } from "@/lib/weather";
 import { cn } from "@/lib/utils";
 
 // 7 Customizable Days
@@ -96,20 +97,60 @@ export default function WeeklyPlannerPage() {
   const [activeSlotRole, setActiveSlotRole] = useState<DrawerRole>("tops");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Dynamic Open-Meteo Weather State (Strictly null if denied/timed out)
-  const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null);
+  const [forecast, setForecast] = useState<PlannerForecast | null>(null);
+  const [forecastAttempt, setForecastAttempt] = useState(0);
+  const [calendarInstant, setCalendarInstant] = useState<Date | null>(null);
+  const timezone = forecast?.status === "ready" ? forecast.window.timezone : undefined;
+  const calendar = calendarInstant ? plannerCalendar(calendarInstant,timezone) : null;
+  const today = calendar?.today ?? "";
+  const selectedDate = calendar?.dates[selectedDay] ?? "";
+  const selectedForecast = forecastOnDate(forecast,selectedDate,today);
+  const retryForecast = () => {
+    setForecast(null);
+    setForecastAttempt(attempt => attempt + 1);
+  };
 
   // Auto-Curate state
   const [mode, setMode] = useState<RecommendationMode>("everyday");
   const [isCurating, setIsCurating] = useState(false);
   const [curateStageText, setCurateStageText] = useState<string>("");
 
-  // Attempt silent location probe on mount if permission was granted previously
   useEffect(() => {
     let active = true;
-    getLiveWeather().then(w => { if (active) setLiveWeather(w); }).catch(() => {});
-    return () => { active = false; };
-  }, []);
+    let sequence = 0;
+    let nextRefresh = 0;
+    let forecastDay: { date: string; timezone: string } | undefined;
+    const refresh = (clear: boolean, force = false) => {
+      const request = ++sequence;
+      if (clear) {
+        forecastDay = undefined;
+        setForecast(null);
+      }
+      setCalendarInstant(new Date());
+      nextRefresh = Date.now() + 15 * 60 * 1000;
+      void getPlannerForecast(force).then(result => {
+        if (!active || request !== sequence) return;
+        forecastDay = result.status === "ready" ? {date:result.window.start,timezone:result.window.timezone} : undefined;
+        setCalendarInstant(new Date());
+        setForecast(result);
+      });
+    };
+    const onFocus = () => refresh(false);
+    const unsubscribe = subscribeWeatherLocation(() => refresh(true));
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      setCalendarInstant(now);
+      if (now.getTime() >= nextRefresh || (forecastDay && plannerCalendar(now,forecastDay.timezone).today !== forecastDay.date)) refresh(false);
+    },60_000);
+    window.addEventListener("focus",onFocus);
+    refresh(false,forecastAttempt > 0);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.clearInterval(timer);
+      window.removeEventListener("focus",onFocus);
+    };
+  },[forecastAttempt]);
 
   // Read all wardrobe items live from Dexie
   const liveWardrobeItems = useLiveQuery(
@@ -338,9 +379,10 @@ export default function WeeklyPlannerPage() {
     setIsCurating(true);
     setCurateStageText(day ? "Choosing an outfit for this day…" : "Choosing outfits for the week…");
     try {
-      const weather = liveWeather ?? await getLiveWeather();
-      if (weather) setLiveWeather(weather);
-      const result = await curatePlanner(weather, day, mode);
+      const calendar = plannerCalendar(new Date(),timezone);
+      const daily = Object.fromEntries(WEEK_DAYS.map(({day}) =>
+        [day,forecastOnDate(forecast,calendar.dates[day],calendar.today)]));
+      const result = await curatePlanner(daily, day, mode);
       setToastMessage([
         result.saved ? "Curated " + result.saved + (result.saved === 1 ? " day." : " days.") : "",
         result.protected ? "Kept locked outfits and rest days." : "",
@@ -536,12 +578,6 @@ export default function WeeklyPlannerPage() {
                 <span className="text-[9px] font-semibold tracking-[0.24em] text-[#8C887B] uppercase block">
                   Weekly Planner
                 </span>
-                {liveWeather && (
-                  <span className="text-[9px] font-semibold text-[#2D3A2F] bg-[#EBF2EC] px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    {liveWeather.summary}
-                  </span>
-                )}
               </div>
               <h1 className="text-xl font-bold tracking-tight text-[#1A1A1A] mt-0.5">
                 Outfit Schedule
@@ -577,6 +613,31 @@ export default function WeeklyPlannerPage() {
           <option value="creative">Creative</option>
         </select>
 
+        <section aria-label="Daily weather" className="mt-3 rounded-2xl bg-[#F0EDE6] p-3 text-xs text-[#2D3A2F]">
+          <p className="font-semibold">
+            {selectedDate && <time dateTime={selectedDate}>{selectedDate}</time>}
+            {forecast?.locationName ? " · " + forecast.locationName : ""}
+          </p>
+          <div role="status" className="mt-1">
+            {!forecast ? "Loading forecast…" :
+              forecast.status === "error" ? "Could not load the forecast. Outfit planning is available." :
+              forecast.status === "unavailable" ? "Forecast unavailable. Set a city in Settings or allow location access." :
+              selectedDate < today ? "Forecast unavailable for past dates." :
+              selectedForecast ? <>
+                <p>Forecast · {selectedForecast.condition} · {Math.round(selectedForecast.minTemperature)}°–{Math.round(selectedForecast.maxTemperature)}°C</p>
+                <p className="mt-1">
+                  {[
+                    selectedForecast.precipitationProbability !== null && selectedForecast.precipitationProbability + "% precipitation",
+                    selectedForecast.rainfall !== null && selectedForecast.rainfall + " mm rain",
+                    selectedForecast.windSpeed !== null && "Wind up to " + Math.round(selectedForecast.windSpeed) + " km/h",
+                  ].filter(Boolean).join(" · ")}
+                </p>
+              </> : "Forecast unavailable for this date. Outfit planning is available."}
+          </div>
+          {forecast && !selectedForecast && (forecast.status !== "ready" || selectedDate >= today) &&
+            <button type="button" className="mt-1.5 underline" onClick={retryForecast}>Retry forecast</button>}
+        </section>
+
         {/* Minimal Horizontal 7-Day Strip (Mon-Sun) */}
         <div className="grid grid-cols-7 gap-1 sm:gap-1.5 pt-4 select-none">
           {WEEK_DAYS.map((item) => {
@@ -601,6 +662,10 @@ export default function WeeklyPlannerPage() {
                 <span className="text-[11px] font-bold tracking-wide">
                   {item.label}
                 </span>
+
+                {calendar && <time dateTime={calendar.dates[item.day]} className="text-[9px] tabular-nums">
+                  {calendar.dates[item.day].slice(5).replace("-","/")}
+                </time>}
 
                 {/* Occasion / Rest label */}
                 <span
@@ -995,20 +1060,6 @@ export default function WeeklyPlannerPage() {
             </section>
           </>
 
-        {/* Dynamic Weather & Style Status Banner */}
-        <section className="bg-[#F0EDE6]/70 rounded-2xl p-3.5 flex items-center justify-between text-xs text-[#8C887B]">
-          <div className="flex items-center gap-2">
-            <Sparkles size={14} className="text-[#2D3A2F]" />
-            <span className="font-medium text-[#1A1A1A]">
-              {liveWeather
-                ? `${liveWeather.summary} • Temperature & Rain Adaptive`
-                : "Pure Style Mode • Classical Tonal & Formality Balance"}
-            </span>
-          </div>
-          <span className="text-[11px] font-semibold text-[#2D3A2F]">
-            {cleanWardrobeItems.length} Clean Pieces
-          </span>
-        </section>
       </main>
 
       {/* ===================== BOTTOM SELECTION DRAWER ===================== */}

@@ -1,5 +1,14 @@
 # Drippy V1 QA report
 
+## Per-day Planner weather
+
+Verification passed with 132 Vitest cases, ESLint, non-incremental TypeScript, the production build, diff whitespace and 20 Chromium cases split equally between desktop and mobile.
+
+- Mocked service tests cover manual-city precedence, GPS and permission denial, distinct date rows, malformed data and missing rows, UTC midnight, daylight saving, year boundaries, past dates, the seven-day window, cache expiry and rollover, shared in-flight requests, and recovery after network and HTTP failures.
+- Production engine and fake IndexedDB tests verify that cold, rain, wind and heat affect the correct day, and that a date without weather uses the engine's neutral weather score. Weather ranking uses recorded garment descriptors. A daily low and high cannot express when a garment will be worn.
+- Desktop and 390 × 844 Chromium verified the dated summary, selecting different days, unchanged request count during day selection, a missing future date, changing the city through Settings, outage feedback and successful retry. Captures are named daily-weather.png. The test used mocked Open-Meteo responses and isolated browser storage.
+- Forecast dates label the existing weekday schedule. The feature does not create historical copies of weekly assignments. The device calendar is used when no forecast time zone is available.
+
 ## Outfit recommendation engine V2
 
 The baseline benchmark passed nine of thirteen cases before ranking changes. It exposed ignored dinner tags, formal outfits accepted with only formal shoes, no layer search for moderate rain, and pattern penalties lost at the bonus floor. The gym partial and conflicting-ID regressions further exercise the production validator.

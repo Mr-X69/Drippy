@@ -1,5 +1,11 @@
 # Drippy V1 execution status
 
+## Per-day Planner weather
+
+Implemented from checkpoint d01b609. Planner displays the Monday–Sunday calendar week in the forecast location's time zone. Each date uses its own daily forecast, with compatibility-only ranking whenever weather is unavailable. Manual cities take precedence over browser geolocation. Settings labels its existing preview as current conditions.
+
+Forecast windows request seven local dates and reuse successful responses for up to 15 minutes by location and local date range. Location changes refresh the view and concurrent requests for the same location share a response. Existing Planner assignments, locks, recommendation modes, diversity and single-day replacement continue to use the existing weekday records.
+
 ## Outfit recommendation engine V2
 
 Implemented from checkpoint 2420893. Style Lab, Home and Planner use the shared engine and the existing OKLCH palette. Planner now exposes both recommendation modes and retains its existing lock and repetition behavior. Formal and gym validation checks the outfit structure and garment eligibility. Partial recommendations distinguish absent, incompatible and in-laundry footwear.
@@ -53,4 +59,4 @@ No blocking error at this checkpoint. Extend the browser suite with mocked garme
 
 ## Next V1 work
 
-Use dated forecasts for corresponding Planner days while retaining the current-weather fallback. The next QA task verified browser backup download, confirmation dismissal, and accepted restoration on both viewports. The full Chromium suite now passes 14 cases. Complete the remaining release flows. The planner's repeat handling ranks a weekday at a time and does not globally reassign chosen outfits across mixed occasions.
+The backup QA task verified browser backup download, confirmation dismissal, and accepted restoration on both viewports. The full Chromium suite now passes 14 cases. Complete the remaining release flows. The planner's repeat handling ranks a weekday at a time and does not globally reassign chosen outfits across mixed occasions.

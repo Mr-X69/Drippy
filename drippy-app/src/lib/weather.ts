@@ -29,8 +29,8 @@ export interface WeatherData {
  */
 export function getWeatherConditionByCode(code: number): {
   label: string;
-  category: "clear" | "cloudy" | "fog" | "rain" | "snow" | "thunderstorm";
-} {
+  category: WeatherData["category"];
+} | null {
   switch (code) {
     case 0:
       return { label: "Clear Sky", category: "clear" };
@@ -78,7 +78,7 @@ export function getWeatherConditionByCode(code: number): {
     case 99:
       return { label: "Thunderstorm with Hail", category: "thunderstorm" };
     default:
-      return { label: "Clear", category: "clear" };
+      return null;
   }
 }
 
@@ -129,8 +129,11 @@ export async function fetchCurrentWeather(
 
     const temp = Math.round((current.temperature_2m ?? 0) * 10) / 10;
     const apparent = Math.round((current.apparent_temperature ?? temp) * 10) / 10;
-    const weatherCode = Number(current.weather_code ?? 0);
-    const { label: condition, category } = getWeatherConditionByCode(weatherCode);
+    if (!Number.isFinite(current.temperature_2m) || !Number.isFinite(current.weather_code)) return null;
+    const weatherCode = current.weather_code;
+    const description = getWeatherConditionByCode(weatherCode);
+    if (!description) return null;
+    const {label:condition,category} = description;
 
     return {
       temperature: temp,
@@ -233,13 +236,11 @@ const LOCATION_STORAGE_KEY = "drippy_configured_location";
 let memoryLocation: ConfiguredLocation | null = null;
 
 function getStorage(): Storage | null {
-  if (typeof window !== "undefined" && window.localStorage) {
-    return window.localStorage;
+  try {
+    return typeof window === "undefined" ? globalThis.localStorage ?? null : window.localStorage ?? null;
+  } catch {
+    return null;
   }
-  if (typeof globalThis !== "undefined" && (globalThis as unknown as { localStorage?: Storage }).localStorage) {
-    return (globalThis as unknown as { localStorage: Storage }).localStorage;
-  }
-  return null;
 }
 
 export function getConfiguredLocation(): ConfiguredLocation | null {
@@ -247,32 +248,58 @@ export function getConfiguredLocation(): ConfiguredLocation | null {
   if (!storage) return memoryLocation;
   try {
     const saved = storage.getItem(LOCATION_STORAGE_KEY);
-    if (!saved) return memoryLocation;
-    return JSON.parse(saved);
+    if (!saved) return null;
+    const location = JSON.parse(saved);
+    return isValidLocation(location) ? location : null;
   } catch {
     return memoryLocation;
   }
 }
 
+function isValidLocation(location: ConfiguredLocation | null): location is ConfiguredLocation {
+  return Boolean(location && (location.type === "manual" || location.type === "geolocation") &&
+    typeof location.name === "string" && Number.isFinite(location.latitude) && Math.abs(location.latitude) <= 90 &&
+    Number.isFinite(location.longitude) && Math.abs(location.longitude) <= 180);
+}
+
+const LOCATION_CHANGE = "drippy-location-change";
+function windowDispatchLocationChange() {
+  if (typeof window !== "undefined") window.dispatchEvent?.(new Event(LOCATION_CHANGE));
+}
+
+export function subscribeWeatherLocation(listener: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === LOCATION_STORAGE_KEY || event.key === null) listener();
+  };
+  window.addEventListener("storage",onStorage);
+  window.addEventListener(LOCATION_CHANGE,listener);
+  return () => {
+    window.removeEventListener("storage",onStorage);
+    window.removeEventListener(LOCATION_CHANGE,listener);
+  };
+}
+
 export function setConfiguredLocation(location: ConfiguredLocation): void {
   memoryLocation = location;
   const storage = getStorage();
-  if (!storage) return;
   try {
-    storage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(location));
+    storage?.setItem(LOCATION_STORAGE_KEY, JSON.stringify(location));
   } catch (err) {
     console.error("Failed to save location:", err);
+  } finally {
+    windowDispatchLocationChange();
   }
 }
 
 export function clearConfiguredLocation(): void {
   memoryLocation = null;
   const storage = getStorage();
-  if (!storage) return;
   try {
-    storage.removeItem(LOCATION_STORAGE_KEY);
+    storage?.removeItem(LOCATION_STORAGE_KEY);
   } catch (err) {
     console.error("Failed to clear location:", err);
+  } finally {
+    windowDispatchLocationChange();
   }
 }
 
@@ -321,32 +348,165 @@ export async function geocodeCity(query: string): Promise<GeocodedCity[]> {
  * High-level helper: checks for user-configured manual city first before browser geolocation.
  * Returns null if location is denied, timed out, or weather fetch fails.
  */
-export async function getLiveWeather(): Promise<WeatherData | null> {
-  // 1. Check for manual city location configured by user in Settings
-  const manualLoc = getConfiguredLocation();
-  if (manualLoc && manualLoc.type === "manual" && typeof manualLoc.latitude === "number") {
-    const weather = await fetchCurrentWeather(manualLoc.latitude, manualLoc.longitude);
-    if (weather) {
-      return {
-        ...weather,
-        locationName: manualLoc.name,
-        isManualLocation: true,
-        summary: `${Math.round(weather.temperature)}°C • ${weather.condition} (${manualLoc.name})`,
-      };
-    }
-  }
+let pendingCoordinates: ReturnType<typeof getUserCoordinates> | undefined;
+async function resolveWeatherLocation() {
+  const manual = getConfiguredLocation();
+  if (manual?.type === "manual") return manual;
+  pendingCoordinates ??= getUserCoordinates().finally(() => { pendingCoordinates = undefined; });
+  const coordinates = await pendingCoordinates;
+  return coordinates ? { ...coordinates, name:"", type:"geolocation" as const } : null;
+}
 
-  // 2. Fall back to browser geolocation if no manual city is configured or if set to geolocation
-  const coords = await getUserCoordinates();
-  if (!coords) {
-    return null;
-  }
-  const liveWeather = await fetchCurrentWeather(coords.latitude, coords.longitude);
-  if (liveWeather) {
-    return {
-      ...liveWeather,
-      isManualLocation: false,
+export async function getLiveWeather(): Promise<WeatherData | null> {
+  const location = await resolveWeatherLocation();
+  if (!location) return null;
+  const weather = await fetchCurrentWeather(location.latitude, location.longitude);
+  if (!weather) return null;
+  return location.type === "manual"
+    ? {...weather, locationName:location.name, isManualLocation:true, summary:weather.summary + " (" + location.name + ")"}
+    : {...weather, isManualLocation:false};
+}
+
+export interface DailyForecast {
+  date: string;
+  minTemperature: number;
+  maxTemperature: number;
+  precipitationProbability: number | null;
+  rainfall: number | null;
+  weatherCode: number;
+  condition: string;
+  category: WeatherData["category"];
+  windSpeed: number | null;
+}
+
+export type OutfitWeather = WeatherData | DailyForecast;
+
+export function localCalendarDate(instant: Date, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, year:"numeric", month:"2-digit", day:"2-digit",
+  }).formatToParts(instant);
+  const part = (type: string) => parts.find(p => p.type === type)!.value;
+  return [part("year"),part("month"),part("day")].join("-");
+}
+
+export function shiftCalendarDate(date: string, days: number) {
+  // UTC is used only as an arithmetic coordinate for a date without a time zone.
+  const anchor = new Date(date + "T00:00:00Z");
+  anchor.setUTCDate(anchor.getUTCDate() + days);
+  return anchor.toISOString().slice(0,10);
+}
+
+const weekdays = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"] as const;
+export function plannerCalendar(instant: Date, timezone?: string) {
+  const today = localCalendarDate(instant,timezone);
+  const weekday = new Date(today + "T00:00:00Z").getUTCDay();
+  const monday = shiftCalendarDate(today,-((weekday + 6) % 7));
+  return { today, dates: Object.fromEntries(weekdays.map((day,i) => [day,shiftCalendarDate(monday,i)])) as
+    Record<typeof weekdays[number], string> };
+}
+
+const DAILY_FIELDS = ["temperature_2m_min","temperature_2m_max","precipitation_probability_max","rain_sum","weather_code","wind_speed_10m_max"] as const;
+const FORECAST_DAYS = 7;
+const FORECAST_TTL = 15 * 60 * 1000;
+
+interface ForecastWindow {
+  timezone: string;
+  start: string;
+  end: string;
+  byDate: Record<string,DailyForecast | undefined>;
+  fetchedAt: number;
+}
+
+export type PlannerForecast =
+  | {status:"ready"; window:ForecastWindow; locationName:string}
+  | {status:"unavailable" | "error"; locationName:string};
+
+export function parseDailyForecast(payload: unknown, instant: Date): ForecastWindow {
+  if (!payload || typeof payload !== "object") throw new Error("Invalid forecast response");
+  const {timezone,daily} = payload as {timezone?: unknown; daily?: Record<string,unknown>};
+  if (typeof timezone !== "string" || !daily || !Array.isArray(daily.time)) throw new Error("Invalid forecast response");
+  const start = localCalendarDate(instant,timezone);
+  const end = shiftCalendarDate(start,FORECAST_DAYS - 1);
+  const byDate: ForecastWindow["byDate"] = {};
+  const valueAt = (field: typeof DAILY_FIELDS[number], index: number) => {
+    const series = daily[field];
+    const value = Array.isArray(series) ? series[index] : null;
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  };
+  daily.time.forEach((date,index) => {
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < start || date > end) return;
+    const minTemperature = valueAt("temperature_2m_min",index);
+    const maxTemperature = valueAt("temperature_2m_max",index);
+    const weatherCode = valueAt("weather_code",index);
+    const description = weatherCode === null ? null : getWeatherConditionByCode(weatherCode);
+    if (minTemperature === null || maxTemperature === null || minTemperature > maxTemperature ||
+      weatherCode === null || !description) return;
+    const probability = valueAt("precipitation_probability_max",index);
+    const rain = valueAt("rain_sum",index);
+    const wind = valueAt("wind_speed_10m_max",index);
+    const {label:condition,category} = description;
+    byDate[date] = {date,minTemperature,maxTemperature,weatherCode,condition,category,
+      precipitationProbability: probability !== null && probability >= 0 && probability <= 100 ? probability : null,
+      rainfall: rain !== null && rain >= 0 ? rain : null,
+      windSpeed: wind !== null && wind >= 0 ? wind : null,
     };
+  });
+  return {timezone,start,end,byDate,fetchedAt:instant.getTime()};
+}
+
+const forecastCache = new Map<string,ForecastWindow>();
+const pendingForecasts = new Map<string,Promise<ForecastWindow>>();
+
+async function fetchForecastWindow(latitude: number, longitude: number) {
+  const requestedAt = new Date();
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude",latitude.toFixed(4));
+  url.searchParams.set("longitude",longitude.toFixed(4));
+  url.searchParams.set("daily",DAILY_FIELDS.join(","));
+  url.searchParams.set("timezone","auto");
+  url.searchParams.set("forecast_days",String(FORECAST_DAYS));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(),7000);
+  try {
+    const response = await fetch(url.toString(),{signal:controller.signal,headers:{Accept:"application/json"}});
+    if (!response.ok) throw new Error("Forecast request failed");
+    return parseDailyForecast(await response.json(),requestedAt);
+  } finally {
+    clearTimeout(timer);
   }
-  return null;
+}
+
+export async function getPlannerForecast(retry = false): Promise<PlannerForecast> {
+  let locationName = "";
+  try {
+    const location = await resolveWeatherLocation();
+    if (!location) return {status:"unavailable",locationName};
+    locationName = location.name;
+    const {latitude,longitude} = location;
+    const key = latitude.toFixed(4) + "," + longitude.toFixed(4);
+    const cached = forecastCache.get(key);
+    const now = new Date();
+    if (!retry && cached && now.getTime() - cached.fetchedAt < FORECAST_TTL &&
+        localCalendarDate(now,cached.timezone) === cached.start) {
+      return {status:"ready",window:cached,locationName};
+    }
+    let pending = pendingForecasts.get(key);
+    if (!pending) {
+      pending = fetchForecastWindow(latitude,longitude).then(window => {
+        forecastCache.delete(key);
+        forecastCache.set(key,window);
+        if (forecastCache.size > 8) forecastCache.delete(forecastCache.keys().next().value!);
+        return window;
+      }).finally(() => pendingForecasts.delete(key));
+      pendingForecasts.set(key,pending);
+    }
+    return {status:"ready",window:await pending,locationName};
+  } catch {
+    return {status:"error",locationName};
+  }
+}
+
+export function forecastOnDate(result: PlannerForecast | null, date: string, today: string) {
+  if (result?.status !== "ready" || date < today || date < result.window.start || date > result.window.end) return undefined;
+  return result.window.byDate[date];
 }

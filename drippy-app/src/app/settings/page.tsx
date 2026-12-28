@@ -375,7 +375,7 @@ export default function SettingsPage() {
               </span>
             ) : weatherPreview ? (
               <div className="text-[11px] text-[#2D3A2F] font-medium bg-[#EBF2EC]/70 rounded-xl p-2 flex items-center justify-between">
-                <span>{weatherPreview.summary}</span>
+                <span>Current conditions · {weatherPreview.summary}</span>
                 <span className="text-[10px] text-[#8C887B]">
                   Wind: {weatherPreview.windSpeed} km/h • Humidity: {weatherPreview.humidity}%
                 </span>
@@ -384,7 +384,7 @@ export default function SettingsPage() {
               <p className="text-[10px] text-[#8C887B]">
                 {configuredLoc?.type === "manual"
                   ? "Weather metrics fetched on demand."
-                  : "Requires browser location permission. If denied, style engine curates with balanced seasonal defaults."}
+                  : "Requires browser location permission. If denied, outfit planning uses garment compatibility."}
               </p>
             )}
           </div>
