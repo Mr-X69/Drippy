@@ -150,6 +150,7 @@ test("limits bulk analysis to two requests and supports removal and retry", asyn
   expect(new Set(payloads.slice(0,3)).size).toBe(3);
   await page.getByRole("button", {name:"Add 2 Pieces to Wardrobe"}).click();
   await expect.poll(async () => (await garments(page)).map(item => item.name)).toEqual(["Retried garment", "Analyzed 2"]);
+  await expect(page.locator("#my-wardrobe + section")).toContainText("Showing 2 pieces");
 });
 
 test("corrects suggested colors and persists both through edit", async ({page}, info) => {

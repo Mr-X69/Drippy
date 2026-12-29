@@ -22,6 +22,13 @@ test("exports data and restores it only after explicit confirmation", async ({ p
   await page.getByPlaceholder("e.g. Pleated Slate Wool Trousers").fill("Edited since backup");
   await page.getByRole("button",{name:"Save Changes"}).click();
   await expect(page.getByRole("button",{name:"Edit Edited since backup"})).toBeVisible();
+  await page.getByRole("button",{name:"Add garment",exact:true}).click();
+  await page.getByPlaceholder("e.g. Pleated Slate Wool Trousers").fill("After backup");
+  await page.getByRole("button",{name:"Add to Wardrobe",exact:true}).click();
+  const observer = await page.context().newPage();
+  await observer.goto("/");
+  const summary = observer.locator("#my-wardrobe + section");
+  await expect(summary).toContainText("Showing 2 pieces");
   await page.goto("/settings");
   await page.getByLabel("Preview a backup").setInputFiles(path);
   await expect(page.getByText("1 garments · 0 looks · 0 slots")).toBeVisible();
@@ -37,6 +44,8 @@ test("exports data and restores it only after explicit confirmation", async ({ p
   page.once("dialog", dialog => dialog.accept());
   await replace.click();
   await expect(replace).toHaveCount(0);
+  await expect(summary).toContainText("Showing 1 piece");
+  await observer.close();
   await page.goto("/");
   await expect(page.getByRole("button",{name:"Edit Backup test garment"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Edit Edited since backup"})).toHaveCount(0);

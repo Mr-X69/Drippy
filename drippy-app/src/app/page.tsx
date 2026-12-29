@@ -50,15 +50,27 @@ export default function ClosetPage() {
   const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
 
-  const liveItems = useLiveQuery(readWardrobeIndex, []);
-  const scanning = liveItems === undefined;
+  // Share one live count between the summary and preview. If counting fails,
+  // only a complete index can supply a fallback (never the six recent pieces).
+  const total = useLiveQuery(async () => {
+    try {
+      return await db.wardrobe_items.count();
+    } catch {
+      return null;
+    }
+  }, []);
+  const index = useLiveQuery(() => readWardrobeIndex().catch(() => null), []);
+  const liveItems = index ?? undefined;
+  const scanning = index === undefined;
+  const unfiltered = selectedCategory === "all" && !searchQuery.trim();
+  const showRecent = scanning && total != null && total > 64;
   // Show recent pieces while the complete snapshot loads. Never recommend
   // from a partial inventory or show partial results for a search.
   const recent = useLiveQuery(async () => {
-    if (!scanning || await db.wardrobe_items.count() <= 64) return [];
-    return db.wardrobe_items.orderBy("createdAt").reverse().limit(6).toArray();
-  }, [scanning]);
-  const preview = scanning && !searchQuery && selectedCategory === "all" && recent?.length ? recent : undefined;
+    if (!showRecent) return [];
+    return db.wardrobe_items.orderBy("createdAt").reverse().limit(6).toArray().catch(() => []);
+  }, [showRecent]);
+  const preview = showRecent && unfiltered && recent?.length ? recent : undefined;
   const isLoading = scanning && !preview;
 
   const editRequest = React.useRef(0);
@@ -160,6 +172,12 @@ export default function ClosetPage() {
       return true;
     });
   }, [liveItems, preview, selectedCategory, searchQuery]);
+
+  // A write can refresh the count before the index has caught up.
+  const refreshing = liveItems && total != null && liveItems.length !== total;
+  const resultCount = unfiltered
+    ? total ?? liveItems?.length
+    : liveItems && !refreshing ? filteredItems.length : undefined;
 
   return (
     <div className="flex flex-col min-h-screen text-[#1A1A1A] pb-28">
@@ -284,20 +302,27 @@ export default function ClosetPage() {
 
       {/* Grid Meta Information Bar with Generous Breathing Room */}
       <section className="px-5 pt-3 pb-2 flex items-center justify-between text-xs text-[#8C887B]">
-        {scanning ? <span role="status">Loading wardrobe…</span> : <>
-        <span className="font-normal tracking-wide">
-          Showing <span className="font-semibold text-[#1A1A1A]">{filteredItems.length}</span>{" "}
-          {filteredItems.length === 1 ? "piece" : "pieces"}
-        </span>
-        <span className="text-[10px] tracking-wider text-[#8C887B]">
-          {inLaundryCount > 0 ? `${inLaundryCount} in wash` : "All pieces clean"}
-        </span>
-        </>}
+        {resultCount !== undefined && (
+          <span className="font-normal tracking-wide">
+            Showing <span className="font-semibold text-[#1A1A1A]">{resultCount}</span>{" "}
+            {resultCount === 1 ? "piece" : "pieces"}
+          </span>
+        )}
+        {scanning || refreshing ? <span role="status">Loading wardrobe…</span> : liveItems && (
+          <span className="text-[10px] tracking-wider text-[#8C887B]">
+            {inLaundryCount > 0 ? `${inLaundryCount} in wash` : "All pieces clean"}
+          </span>
+        )}
       </section>
 
       {/* Clean Asymmetric 2-Column Grid (Strict 3:4 Aspect Ratio, Minimalist, No Heavy Borders) */}
       <main className="flex-1 px-5 pt-1">
-        {isLoading ? (
+        {index === null ? (
+          <div role="alert">
+            Could not load wardrobe.{" "}
+            <button className="underline" onClick={() => window.location.reload()}>Retry</button>
+          </div>
+        ) : isLoading ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-8 items-start">
             {[1, 2, 3, 4].map((i) => (
               <div
