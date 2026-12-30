@@ -129,60 +129,69 @@ export function normalizeCategoryToRole(category: string, subCategory?: string):
  */
 export type FormalityLevel = "activewear" | "casual" | "smart_casual" | "formal";
 
-export function getGarmentFormality(item: WardrobeItem): FormalityLevel {
-  return inferFormality(item) ?? "casual";
-}
+type FormalityEvidence = {
+  role: GarmentRole | "unknown";
+  formality?: FormalityLevel;
+  leisureOnly: boolean;
+  text: string;
+};
 
-function inferFormality(item: WardrobeItem): FormalityLevel | undefined {
-  const tags = textList(item.tags).map((t) => t.toLowerCase());
-  const sub = textField(item.subCategory).toLowerCase();
-  const name = textField(item.name).toLowerCase();
-
+function garmentEvidence(item: WardrobeItem): FormalityEvidence {
+  const role = normalizeCategoryToRole(item.category, item.subCategory);
+  // Intake also copies occasion labels into tags. A presentation preference
+  // alone is not evidence that a garment is tailored.
+  const tags = textList(item.tags).filter(tag => tag.toLowerCase() !== "presentation / formal");
+  const text = [textField(item.name), textField(item.subCategory), textField(item.style),
+    textField(item.category), ...tags].join(" ").toLowerCase().replace(/[-_]+/g, " ");
+  const shoe = role === "footwear";
+  const swim = /\b(swimwear|swimsuits?|swim(?:ming)? (?:trunks?|shorts?|suits?)|board ?shorts?|bikinis?|rash guards?)\b/.test(text);
+  const leisureOnly = swim || (shoe && /\b(slides?|flip flops?|shower shoes?|pool shoes?)\b/.test(text));
   const explicit = textField(item.formality).toLowerCase().trim().replace(/[ -]/g, "_");
-  if (explicit === "activewear" || explicit === "casual" || explicit === "smart_casual" || explicit === "formal") return explicit;
-
-  const isActive =
-    tags.some((t) => t === "gym" || t === "activewear" || t === "athletic" || t === "training" || t === "running") ||
-    sub.includes("athletic") ||
-    sub.includes("training") ||
-    sub.includes("running") ||
-    name.includes("seamless") ||
-    name.includes("pump cover") ||
-    name.includes("linerless") ||
-    name.includes("metcon");
-
-  if (isActive) return "activewear";
-
-  const isFormal =
-    tags.some((t) => t === "formal" || t === "tailored" || t === "business") ||
-    sub.includes("tailoring") ||
-    sub.includes("suit") ||
-    sub.includes("blazer") ||
-    /\b(dress shirt|derby|oxford)\b/.test(sub) ||
-    name.includes("wool trousers") ||
-    name.includes("overcoat");
-
-  if (isFormal) return "formal";
-
-  const isSmartCasual =
-    tags.some((t) => t === "smart" || t === "editorial" || t === "luxury") ||
-    sub.includes("knitwear") ||
-    sub.includes("collar") ||
-    sub.includes("linen") ||
-    sub.includes("denim") ||
-    name.includes("cashmere") ||
-    name.includes("camp collar") ||
-    name.includes("derby");
-
-  if (isSmartCasual) return "smart_casual";
-
-  if (/\b(jeans|hoodie|t-shirt|tee|flip-flops)\b/.test(sub) || tags.includes("casual")) return "casual";
-  return undefined;
+  const classify = (): FormalityLevel | undefined => {
+    // Specific functional evidence beats broad tags (e.g. gym shower slides).
+    if (leisureOnly) return "casual";
+    if (shoe && /\b(oxfords?|derby|derbies|dress shoes?|dress boots?)\b/.test(text)) return "formal";
+    if (shoe && /\b(loafers?|chelsea boots?)\b/.test(text)) return explicit === "formal" ? "formal" : "smart_casual";
+    if (shoe && /\b(sandals?|boots?)\b/.test(text)) {
+      if (explicit === "formal" || explicit === "smart_casual") return explicit;
+      return /\b(sandals?|hiking|work boots?|rain boots?)\b/.test(text) ? "casual" : undefined;
+    }
+    if (shoe && /\b(lifestyle|fashion sneakers?|running inspired)\b/.test(text)) return "casual";
+    if (/\b(dress shirts?|suit trousers|suit pants|tuxedos?)\b/.test(text)) return "formal";
+    if (/\b(running|training|workout|activewear|athletic|crossfit|gym|metcon|pump cover|linerless)\b/.test(text)) return "activewear";
+    if (explicit === "activewear" || explicit === "casual" || explicit === "smart_casual" || explicit === "formal") return explicit;
+    if (/\b(formal|business|tailored|tailoring|blazers?|suits?|dress shirts?|wool trousers|overcoats?|tuxedos?)\b/.test(text) &&
+        !/\b(smart casual|business casual|casual shirts?)\b/.test(text)) return "formal";
+    if (/\b(smart|editorial|luxury|knitwear|collar|linen|cashmere|polos?|chinos?|oxford shirts?)\b/.test(text)) return "smart_casual";
+    if (/\b(casual|jeans|hoodies?|t shirts?|tees?|sneakers?|shorts?)\b/.test(text)) return "casual";
+    if (/\bdenim\b/.test(text)) return "smart_casual";
+    return undefined;
+  };
+  return { role, formality: classify(), leisureOnly, text };
 }
 
-/**
- * Color Family Classification for Deterministic Harmony
- */
+export function getGarmentFormality(item: WardrobeItem) {
+  return garmentEvidence(item).formality;
+}
+
+function eligible(piece: FormalityEvidence, occasion: OutfitOccasion) {
+  if (occasion === "gym") return piece.formality === "activewear";
+  if (!["work","formal","smart_casual","dinner"].includes(occasion)) return true;
+  if (piece.leisureOnly || piece.formality === "activewear") return false;
+  return occasion !== "formal" || piece.formality !== "casual" ||
+    piece.role === "outerwear" || piece.role === "accessory";
+}
+
+function matchesOccasion(item: WardrobeItem, occasion: OutfitOccasion) {
+  return textList(item.occasions).some(label => {
+    const match = label.trim().toLowerCase();
+    return match === occasion.replace("_"," ") || match === occasion ||
+      (occasion === "college" && ["college casual","lab day"].includes(match)) ||
+      (occasion === "formal" && match === "presentation / formal") ||
+      (occasion === "outing" && match === "fest / traditional");
+  });
+}
+
 export type ColorFamily = PaletteFamily | "unknown" | "warm_accent" | "cool_accent";
 
 export function mapColorToFamily(value?: string): ColorFamily {
@@ -211,19 +220,11 @@ export function evaluateFormalityMatch(
   pieces: WardrobeItem[],
   occasion: OutfitOccasion
 ): { score: number; isValid: boolean; reasoning: string } {
-  return scoreFormality(pieces.map(item => ({
-    role: normalizeCategoryToRole(item.category, item.subCategory),
-    formality: inferFormality(item),
-  })), occasion);
+  return scoreFormality(pieces.map(garmentEvidence), occasion);
 }
 
-type FormalityEvidence = {
-  role: GarmentRole | "unknown";
-  formality: FormalityLevel | undefined;
-};
-
 function scoreFormality(pieces: FormalityEvidence[], occasion: OutfitOccasion) {
-  const levels = pieces.flatMap(piece => piece.formality ? [piece.formality] : []);
+  const levels = pieces.map(piece => piece.formality).filter(level => level !== undefined);
   const active = levels.includes("activewear");
   const invalid = (reasoning: string) => ({score: 0, isValid: false, reasoning});
   if (occasion === "gym") {
@@ -234,9 +235,12 @@ function scoreFormality(pieces: FormalityEvidence[], occasion: OutfitOccasion) {
   if (active && (levels.includes("formal") || ["work","formal","smart_casual","dinner"].includes(occasion))) {
     return invalid("Formality conflict: activewear conflicts with the occasion or tailored pieces.");
   }
+  if (pieces.some(piece => !eligible(piece,occasion))) {
+    return invalid("Formality conflict: a garment's function does not fit this occasion.");
+  }
   if (occasion === "formal") {
     const base = pieces.filter(({role}) => role === "top" || role === "bottom" || role === "one_piece");
-    if (!base.some(({formality}) => formality === "formal") || pieces.some(({role,formality}) => ["top","bottom","one_piece","footwear"].includes(role) && formality === "casual")) {
+    if (!base.some(({formality}) => formality === "formal")) {
       return invalid("Formal outfits need a tailored base without explicitly casual pieces.");
     }
   }
@@ -258,19 +262,18 @@ export function evaluateWeatherSuitability(
   pieces: WardrobeItem[],
   weather: OutfitWeather | null
 ): { score: number; reasoning: string } {
-  return scoreWeather(pieces.map(weatherFeatures),weather);
+  return scoreWeather(pieces.map(p => weatherFeatures(p)),weather);
 }
 
-function weatherFeatures(item: WardrobeItem) {
-  const role = normalizeCategoryToRole(item.category,item.subCategory);
-  const text = [textField(item.name),textField(item.subCategory),...textList(item.tags)].join(" ").toLowerCase();
+function weatherFeatures(item: WardrobeItem, role = normalizeCategoryToRole(item.category,item.subCategory),
+  text = garmentEvidence(item).text) {
   return {
     outerwear: role === "outerwear",
     shorts: /\bshorts\b/.test(text),
-    warm: /\b(overcoat|winter)\b/.test(text) || (item.season ?? []).includes("winter"),
+    warm: /\b(overcoat|winter|heavyweight|heavy wool|thermal|fleece|puffer)\b/.test(text) || textList(item.season).includes("winter"),
     waterproof: role === "outerwear" && /\b(waterproof|water.resistant|raincoat)\b/.test(text),
     rainFootwear: role === "footwear" && /\b(waterproof|water.resistant|rain boots?)\b/.test(text),
-    vulnerableFootwear: role === "footwear" && /\b(suede|canvas|sandals?|open.toe|flip.flops?)\b/.test(text),
+    vulnerableFootwear: role === "footwear" && /\b(suede|canvas|sandals?|slides?|open.toe|flip.flops?)\b/.test(text),
     exposed: /\b(sleeveless|strapless|open.toe|sandals?)\b/.test(text),
     windproof: role === "outerwear" && /\b(windproof|windbreaker)\b/.test(text),
     breathable: /\b(linen|breathable|lightweight)\b/.test(text),
@@ -314,7 +317,7 @@ function scoreWeather(pieces: ReturnType<typeof weatherFeatures>[], weather: Out
       notes.push(`Recorded cold-weather pieces are less suitable in heat (${high}°C).`);
     } else {
       score += breathable ? 3 : 1;
-      notes.push(breathable ? `Lightweight & breathable fabric is recorded for ${high}°C.` : `No cold-weather pieces identified at ${high}°C.`);
+      notes.push(breathable ? `Lightweight & breathable clothing is preferable at ${high}°C.` : `No cold-weather pieces identified at ${high}°C.`);
     }
   }
   if (low < 16) {
@@ -449,10 +452,7 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   for (const piece of inventory) if (!unique.has(piece.id)) unique.set(piece.id,piece);
   const clean = [...unique.values()].filter(isAvailable);
   if (!clean.length) return fail("INSUFFICIENT_CLEAN_ITEMS", "No clean wardrobe pieces available.");
-  const evidence = new Map(clean.map(item => [item.id, {
-    role: normalizeCategoryToRole(item.category, item.subCategory),
-    formality: inferFormality(item),
-  }]));
+  const evidence = new Map(clean.map(item => [item.id, garmentEvidence(item)]));
   const roleOf = (item: WardrobeItem) => evidence.get(item.id)?.role ?? normalizeCategoryToRole(item.category, item.subCategory);
   const required = new Set(options.requiredItemIds);
   if (options.anchorItemId !== undefined) required.add(options.anchorItemId);
@@ -469,41 +469,61 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   const replaced = options.replaceOutfit?.length ? signature(options.replaceOutfit) : undefined;
   for (const id of previousOutfits.flat()) counts.set(id, (counts.get(id) ?? 0) + 1);
   const useCount = (p: WardrobeItem) => counts.get(p.id!) ?? 0;
-  const weatherPriority = (item: WardrobeItem) => {
-    if (!weather) return 0;
-    const role = roleOf(item);
-    if (role !== "outerwear" && role !== "footwear") return 0;
-    const features = weatherFeatures(item);
-    if (role === "footwear") {
-      return isWetWeather(weather) ? features.rainFootwear ? 2 : features.vulnerableFootwear ? -2 : 0 : 0;
-    }
-    const {low,high} = temperatures(weather);
-    return (isWetWeather(weather) && features.waterproof ? 2 : 0) +
-      ((weather.windSpeed ?? 0) >= 30 && features.windproof ? 2 : 0) +
-      (features.warm ? low < 16 ? 1 : high > 25 ? -1 : 0 : 0);
-  };
   const pools = new Map<GarmentRole, WardrobeItem[]>();
+  const priority = new Map<number, { fit: number; climate: number; tagged: boolean; key?: string }>();
+  const tailored = ["work","formal","smart_casual","dinner"].includes(occasion);
+  const forecast = weather && temperatures(weather);
+  const wet = weather && isWetWeather(weather);
+  const windy = weather && (weather.windSpeed ?? 0) >= 30;
   for (const p of clean) {
-    const role = roleOf(p);
-    if (role === "unknown") continue;
+    const info = evidence.get(p.id)!;
+    const {role,formality,text} = info;
+    if (role === "unknown" || !eligible(info,occasion)) continue;
     if (options.allowedRoles && !options.allowedRoles.includes(role)) continue;
-    if (occasion === "gym" && evidence.get(p.id)?.formality !== "activewear") continue;
-    if (["dinner", "formal", "work", "smart_casual"].includes(occasion) && evidence.get(p.id)?.formality === "activewear") continue;
-    if (occasion === "formal" && ["top","bottom","one_piece","footwear"].includes(role) && evidence.get(p.id)?.formality === "casual") continue;
     if (locked.has(role) && locked.get(role)?.id !== p.id) continue;
     const list = pools.get(role) ?? [];
     list.push(p);
     pools.set(role, list);
+    // Rank evidence before truncating, including temperature for base pieces.
+    const target = occasion === "formal" ? "formal" : tailored ? "smart_casual" : "casual";
+    const fit = !tailored ? 0 : formality === target ? 2 : !formality ? 0 :
+      formality === "casual" ? -1 : 1;
+    let climate = 0;
+    if (forecast) {
+      const f = weatherFeatures(p,role,text);
+      if (forecast.high > 25) climate += f.warm ? -10 : f.breathable ? 2 : 0;
+      if (forecast.low < 16) climate += f.shorts ? -10 : f.warm ? 5 : 0;
+      if (wet) climate += f.waterproof ? 5 : f.rainFootwear ? 3 : f.vulnerableFootwear ? -7 : 0;
+      if (windy) climate += f.windproof ? 3 : f.exposed ? -4 : 0;
+    }
+    priority.set(p.id!,{fit,climate,tagged:matchesOccasion(p,occasion)});
   }
-  // Keep uncommon colors and low-use pieces represented before scoring combinations.
+  // Only resolve metadata ties for equal names. IDs distinguish otherwise identical copies.
+  const detailKey = (p: WardrobeItem) => priority.get(p.id!)!.key ??= JSON.stringify([
+    p.category,p.subCategory,p.color,p.secondaryColor,p.pattern,p.style,p.brand,p.formality,
+    textList(p.tags),textList(p.season),textList(p.occasions),
+  ]);
+  const compare = (a: string,b: string) => a < b ? -1 : a > b ? 1 : 0;
   for (const [role, list] of pools) {
-    const formalPriority = (p: WardrobeItem) => Number(occasion === "formal" && evidence.get(p.id)?.formality === "formal");
-    const priorities = new Map(list.map(item => [item.id,weatherPriority(item)]));
-    list.sort((a,b) => formalPriority(b)-formalPriority(a) || priorities.get(b.id)!-priorities.get(a.id)! || useCount(a)-useCount(b) || Number(b.favorite)-Number(a.favorite) || a.id!-b.id!);
+    list.sort((a,b) => {
+      const x = priority.get(a.id!)!, y = priority.get(b.id!)!;
+      return y.fit-x.fit || y.climate-x.climate || Number(y.tagged)-Number(x.tagged) ||
+        useCount(a)-useCount(b) || Number(b.favorite)-Number(a.favorite) ||
+        compare(textField(a.name),textField(b.name)) || compare(detailKey(a),detailKey(b)) || a.id!-b.id!;
+    });
     if (list.length <= 8) continue;
-    const byColor = new Map<string, WardrobeItem>();
-    for (const item of list) if (!byColor.has(item.color)) byColor.set(item.color, item);
-    pools.set(role, [...new Set([...list.slice(0,3), ...byColor.values(), ...list])].slice(0,8));
+    const shortlist = new Set(list.slice(0,3));
+    const colors = new Set([...shortlist].map(p => p.color));
+    for (const item of list) {
+      if (!colors.has(item.color)) shortlist.add(item);
+      colors.add(item.color);
+      if (shortlist.size === 8) break;
+    }
+    for (const item of list) {
+      if (shortlist.size === 8) break;
+      shortlist.add(item);
+    }
+    pools.set(role, [...shortlist]);
   }
   const pool = (role: GarmentRole) => pools.get(role) ?? [];
   const hasBase = pool("one_piece").length || (pool("top").length && pool("bottom").length);
@@ -524,14 +544,8 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
       relaxed: /oversized|boxy|wide.leg|relaxed/.test(text),
       slim: /slim|fitted|tapered/.test(text),
       pattern: textField(item.pattern).trim().toLowerCase(),
-      weather: weatherFeatures(item),
-      occasionMatch: textList(item.occasions).some(label => {
-        const match = label.trim().toLowerCase();
-        return match === occasion.replace("_"," ") || match === occasion ||
-          (occasion === "college" && ["college casual","lab day"].includes(match)) ||
-          (occasion === "formal" && match === "presentation / formal") ||
-          (occasion === "outing" && match === "fest / traditional");
-      }),
+      weather: weatherFeatures(item,roleOf(item),evidence.get(item.id)!.text),
+      occasionMatch: priority.get(item.id!)!.tagged,
       texture: /cable.knit|corduroy|ribbed|suede|velvet/.test(text),
     }];
   }));
@@ -545,7 +559,8 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
     const items = [...base, ...(shoe ? [shoe] : []), ...(outer ? [outer] : []), ...(accessory ? [accessory] : [])];
     const ids = items.map(p => p.id!);
     if (new Set(ids).size !== ids.length || [...required].some(id => !ids.includes(id))) return;
-    const formality = scoreFormality(items.map(p => evidence.get(p.id)!),occasion);
+    const profile = items.map(p => evidence.get(p.id)!);
+    const formality = scoreFormality(profile,occasion);
     if (!formality.isValid) return;
     const colors = items.flatMap(p => cache.get(p.id) ?? []);
     const paletteKey = colors.map(c => c.hex).sort().join(",");
@@ -569,8 +584,20 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
     const repetitionIds = options.avoidRepeatCore ? [...base, ...(shoe ? [shoe] : [])].map(p => p.id!) : ids;
     const key = signature(repetitionIds);
     // Missing colour evidence is neutral for ranking and stays unscored in the breakdown.
-    const rank = score + (colors.length < 2 ? 24 : 0) - (seen.has(key) ? 250 : 0) - (key === replaced ? 120 : 0)
-      - 3 * items.reduce((sum,p) => sum + useCount(p),0) / items.length
+    // Compare coherent cores first. Styling and novelty can break ties within
+    // a weather tier, but cannot buy back an unsuitable shoe or base.
+    const core = profile.slice(0,base.length + Number(!!shoe));
+    const tailoredBase = core.some(p => p.role !== "footwear" && p.formality === "formal");
+    const mismatch = (tailoredBase && core.some(p => p.leisureOnly)) ||
+      (tailored && core.some(p => p.formality === "casual")) ||
+      (core.some(p => p.leisureOnly) && core.some(p => p.formality === "smart_casual"));
+    const shoeLevel = shoe && evidence.get(shoe.id)?.formality;
+    const uncertainShoe = tailored && shoe && !shoeLevel;
+    // One tier exceeds the full 0–100 styling range and bounded history costs.
+    const tier = (mismatch ? -2 : uncertainShoe ? -1 : 0) * 20 + conditions.score;
+    const noveltyCost = seen.has(key) ? 12 : key === replaced ? 10 : 0;
+    const rank = tier * 150 + score + (colors.length < 2 ? 24 : 0) - noveltyCost
+      - Math.min(3, 3 * items.reduce((sum,p) => sum + useCount(p),0) / items.length)
       + (base.length === 1 && options.preferAlternativeStructures ? 2 : 0);
     if (!layer && !accent) {
       const index = finalists.findIndex(candidate => rank > candidate.rank);
