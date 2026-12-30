@@ -1,0 +1,27 @@
+# Evaluation protocol
+
+## Population and independence
+
+The baseline is visual-styling commit 3c969807fe31a06261df91bc688d4b3814a92f55. The previous 40 and 30 briefs are regression references. This study uses different synthetic fixtures and does not reuse the scoring formula as a quality label. The brief author knew the engine. This is an internal stress test with an independent human-review protocol, not independent expert judgment.
+
+F001–014 cover everyday life, F015–028 tailoring, F029–042 Indian and fusion dressing, F043–056 sports, F057–070 travel and weather, F071–084 expressive clothing. The brief group is separate from the generator's occasion and mode. Twelve limited inventories contain four pieces, 42 small ones have 4–9 items, 12 medium ones have 36, and 18 large ones have 150. The size labels describe construction cohorts. Larger synthetic capsules add rotating stock and shades and are not a population sample. Some share garments. Do not interpret correlated observations as separate users.
+
+Metadata completeness is the recorded fraction of primary colour, formality, style and pattern fields across the wardrobe. Below 50% is sparse, 50% to below 70% mixed, and the remainder detailed. Presence does not establish truth. Some intentionally contradictory labels test overreliance on formality. Two formal briefs initially returned no recommendation with sparse records. Both versions remain available as separate refusal diagnostics, and the paired comparison uses restored fixture labels. Excluding refusals from pairwise votes introduces selection bias.
+
+## Three evidence streams
+
+1. **Functional checks.** The fixture ledger is hidden from generation. Independent checks verify IDs and role assignments, unique roles, clean availability, locks, separate versus one-piece bases, footwear and partial status. They test gym function, open leisure footwear at formal or explicitly closed-shoe events and the four standing-water briefs with explicit waterproof requirements. These narrow checks are deliberately stricter than some engine inputs. They do not certify every occasion or weather decision.
+2. **Editorial review.** Inspect candidates as combinations. Ask whether the palette supports a focal point, prints compete, textures and proportions balance, shoes serve the activity, or the result fits personal expression and cultural context. Use alternatives to expose trade-offs. A missing colour, cold day without an outer layer or unusual combination warrants inspection, not an automatic error. No weighted aggregate fashion score.
+3. **Blinded human choices.** Run the production deterministic generator twice per wardrobe with the same locks, occasion and weather, once per mode. When the outputs differ, compare those directly (57 pairs). Otherwise alternate the primary mode by scenario index and invoke regeneration with that outfit excluded from preference (26 pairs). For F058 this repeated, so use an available alternative anchor (one pair). Same-mode probes measure alternatives only. No items are invented. The engine sees the occasion and structured weather, not the narrative or evaluator-only facts.
+
+The batch digest and anonymous code deterministically randomise left/right assignment and case order. Files omit garment IDs, rank, mode, score, engine explanations and answer keys. This is procedural blinding, not tamper-proof security. Keep source and mappings separate. An anonymous code cannot establish that a person is independent.
+
+## Interpreting exports
+
+Rate both candidates from 1 to 5 for practical wearability, visual coherence, suitability for the stated occasion and overall liking. Neither and equally good are distinct choices. Assess only what is supported. Colour dots indicate the engine's existing recognised colour values. They cannot represent actual lighting or fit.
+
+The A/B shares are a presentation-bias check. Use design/modes/everyday and design/modes/creative for direct preference. The denominator for winShare is all appearances in that group, retaining ties and neither. Same-mode alternatives use separate primary/alternative groups. Other breakdowns pool appearances by occasion, cohort, garment category, mode and completeness. Each look contributes once per represented category, so categories overlap. Mean and median use the original 1–5 scales; these are descriptive ordinal summaries. Concerns count the optional reason field; rejection reasons are restricted to neither votes. Free text requires private qualitative review.
+
+Votes are unblinded to candidate 0 or 1, equal or neither. Disagreement is the share of unordered reviewer pairs differing within the same scenario. Nominal Krippendorff alpha uses cases with at least two responses. For each case with n votes and category counts k, the observed disagreement numerator adds sum(k × (n − k)) / (n − 1). Expected disagreement uses the same expression over pooled eligible votes. Alpha is 1 minus their ratio, undefined with no expected variation. Singletons do not contribute. Chance correction cannot resolve different cultural tastes or reviewer composition.
+
+Require at least three independent people on the same cases before interpreting patterns. Check missing cases, respondent fatigue, position bias and whether findings persist across wardrobes. Repeated ratings by a small panel do not support population claims. Reserve new, unseen and consented image sets for later confirmation. Do not tune and validate on the same panel.

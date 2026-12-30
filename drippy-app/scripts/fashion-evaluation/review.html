@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Drippy · Wardrobe study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f4ed;color:#232d28;font:15px/1.5 system-ui,sans-serif}
+main{max-width:930px;margin:auto;padding:20px}header,footer,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:space-between}
+small{font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:#526354}
+h1,h2{font:normal 32px/1.1 Georgia;margin:12px 0}h2{font-size:25px;margin-top:0}
+button,select,input,textarea,.file{border:1px solid #bdc4b8;background:white;color:inherit;padding:10px;border-radius:9px;font:inherit}
+button,.file,select{cursor:pointer}button:disabled{opacity:.45}button.primary{background:#204936;color:white}
+#looks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:15px 0}
+article{background:#fffefa;border:1px solid #deddd2;border-radius:16px;padding:18px;display:flex;flex-direction:column}
+piece-card{padding:10px 0;border-top:1px solid #ebe8df;display:block;overflow-wrap:anywhere}
+img{width:100%;height:145px;object-fit:contain}b{display:block}
+.swatch{display:inline-block;width:13px;height:13px;border:1px solid #0003;border-radius:50%;margin-right:5px;vertical-align:middle}
+.rating{margin-top:auto;padding-top:12px}.rating label{display:flex;align-items:center;justify-content:space-between;margin:6px 0}
+textarea{width:100%;margin:8px 0}#notice{color:#803c19;font-weight:600}progress{width:100%;accent-color:#204936}
+@media(max-width:600px){main{padding:12px}article{padding:10px}#looks{gap:6px}.rating label{display:block}.rating select{width:100%}body{font-size:14px}h1{font-size:26px}small{font-size:10px}}
+</style>
+<main>
+<header><small>Drippy / Independent review</small><span id="progress"></span></header>
+<progress id="bar"></progress>
+<h1 id="title"></h1><div id="context"></div>
+<p id="evidence"></p>
+<p>Imagine wearing each combination for the brief. Consider colour, pattern, texture, proportions, shoes and personal expression. Rate 1 (poor) to 5 (excellent). Skip cases you cannot judge.</p>
+<form id="vote">
+<div id="looks"></div>
+<div class="tools">
+<label>Preference <select required name="choice"><option value="">Choose</option><option>A</option><option>B</option><option value="equal">Equally good</option><option value="neither">Neither</option></select></label>
+<label>Main concern, if any <select name="reason" id="reason"></select></label>
+</div>
+<textarea name="comment" placeholder="Optional explanation · avoid personal details" aria-label="Explanation" maxlength="1000" rows="2"></textarea>
+<footer><button type="button" id="prev">Previous</button><button type="button" id="next">Skip</button><button class="primary">Record &amp; next</button></footer>
+</form>
+<p id="notice" role="status"></p>
+<hr><p>Responses stay in this tab. Export before closing or refreshing. Import your export to resume. Share one final file privately with the organiser.</p>
+<div class="tools"><button id="json">Export JSON</button><button id="csv">Export CSV</button><label class="file">Resume from file<input hidden id="import" type="file" accept=".json,.csv"></label></div>
+</main>
+<script type="module">
+/*CODEC*/
+const data=/*PACKET*/;
+const el=id=>document.getElementById(id), form=el("vote"), saved=new Map();
+let index=0;
+for(const r of reasons) el("reason").add(new Option(r||"Optional",r));
+function append(parent,tag,text){
+ const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+}
+function draw(){
+ const c=data.cards[index],w=c.weather,row=saved.get(c.id);
+ form.reset();
+ el("progress").textContent=data.reviewer+" · "+(index+1)+" / "+data.cards.length+" · "+saved.size+" recorded";
+ el("bar").max=data.cards.length;el("bar").value=saved.size;
+ el("prev").disabled=index===0;
+ el("title").textContent=c.brief;
+ el("context").textContent=[c.id,c.occasion.replace("_"," "),w.temperature+"°C",w.category,w.humidity+"% humidity",w.windSpeed+" km/h wind"].join(" · ");
+ el("evidence").textContent=c.looks.every(l=>l.pieces.every(p=>p.photo))?"Image-assisted review":"Metadata only · appearance and fabric are unverified.";
+ el("looks").replaceChildren();
+ c.looks.forEach((look,i)=>{
+   const k=i?"B":"A",panel=append(el("looks"),"article","");
+   append(panel,"h2","Look "+k);
+   for(const p of look.pieces){
+     const item=append(panel,"piece-card","");
+     if(p.photo){const img=append(item,"img","");img.src=p.photo;img.alt=p.name}
+     append(item,"small",p.category);
+     append(item,"b",p.name);
+     if(p.swatch){const dot=append(item,"span","");dot.className="swatch";dot.style.backgroundColor=p.swatch}
+     append(item,"span",[p.color,p.style,p.pattern].filter(Boolean).join(" · "));
+   }
+   if(look.partial)append(panel,"strong","Partial · no footwear");
+   const ratings=append(panel,"div","");ratings.className="rating";
+   metrics.forEach((m,n)=>{
+     const label=append(ratings,"label",["Wearability","Visual coherence","Occasion fit","Overall"][n]);
+     const select=append(label,"select","");select.required=true;select.name=k+"_"+m;
+     select.setAttribute("aria-label",k+" "+m);
+     select.add(new Option("–",""));for(let v=1;v<=5;v++)select.add(new Option(v,v));
+   });
+ });
+ if(row)for(const field of form.elements)if(field.name)field.value=row[field.name];
+ el("notice").textContent=saved.size===data.cards.length?"Complete. Export your responses now.":row?"Recorded. You can revise this choice.":"";
+ window.scrollTo(0,0);
+}
+el("prev").onclick=()=>{index--;draw()};
+el("next").onclick=()=>{index=(index+1)%data.cards.length;draw()};
+form.onsubmit=e=>{
+ e.preventDefault();
+ const row={batch:data.batch,reviewer:data.reviewer,id:data.cards[index].id,...Object.fromEntries(new FormData(form))};
+ for(const k of headers.slice(4,12))row[k]=Number(row[k]);
+ validate([row],data);saved.set(row.id,row);
+ for(let n=0;n<data.cards.length;n++){index=(index+1)%data.cards.length;if(!saved.has(data.cards[index].id))break}
+ draw();
+};
+for(const format of ["json","csv"])el(format).onclick=()=>{
+ if(!saved.size){el("notice").textContent="Record a choice before exporting.";return}
+ const link=document.createElement("a");link.href=URL.createObjectURL(new Blob([encode([...saved.values()],format)],{type:"text/plain"}));
+ link.download=data.batch+"-"+data.reviewer+"."+format;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+el("import").onchange=async e=>{
+ try{
+   const file=e.target.files[0],rows=decode(await file.text(),file.name.split(".").pop(),data);
+   if(saved.size&&!confirm("Replace the responses currently in this tab?"))return;
+   saved.clear();for(const r of rows)saved.set(r.id,r);
+   index=Math.max(0,data.cards.findIndex(c=>!saved.has(c.id)));draw();
+ }catch(err){el("notice").textContent=err.message}finally{e.target.value=""}
+};
+draw();
+</script></html>

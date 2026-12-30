@@ -11,6 +11,7 @@
 !.yarn/versions
 
 # testing
+/evaluation-local/
 /coverage
 /test-results/
 /playwright-report/
