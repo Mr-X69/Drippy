@@ -41,7 +41,8 @@ export async function curatePlanner(forecasts: Partial<Record<DayOfWeek,DailyFor
       }
       const occasion = (slot?.occasion as OutfitOccasion | undefined) ?? defaultOccasion(day);
       const recommendation = generateDeterministicOutfit({
-        inventory, occasion, weather: forecasts?.[day] ?? null, mode, previousOutfits: history, avoidRepeatCore: true,
+        inventory, occasion, weather: forecasts?.[day] ?? null, mode, previousOutfits: history,
+        avoidRepeatCore: true, compareWeeklyLooks: true,
         replaceOutfit: selectedDay && slot ? coreIds(slot) : undefined,
       });
       const fit = recommendation.outfit;

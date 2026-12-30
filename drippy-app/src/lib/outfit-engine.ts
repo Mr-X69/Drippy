@@ -1,6 +1,7 @@
 import { describeColor, hueDistance, type PaletteFamily } from "./colors";
 import type { WardrobeItem } from "./db";
 import type { OutfitWeather } from "./weather";
+import { composition, visualDetail, visualEvidence, visualIdentity, weeklyVisualCost } from "./visual-styling";
 
 export type OutfitOccasion =
   | "casual"
@@ -49,6 +50,7 @@ export interface CuratedOutfit {
     preferenceScore?: number;
     textureScore?: number;
     patternPenalty?: number;
+    patternScore?: number;
   };
   reasoning: string;
   isPartial?: boolean;
@@ -439,6 +441,7 @@ type OutfitOptions = {
   mode?: RecommendationMode;
   previousOutfits?: number[][];
   avoidRepeatCore?: boolean;
+  compareWeeklyLooks?: boolean;
   replaceOutfit?: number[];
   sample?: number; // Optional [0, 1) draw from comparable, highly ranked cores.
 };
@@ -504,6 +507,15 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
     textList(p.tags),textList(p.season),textList(p.occasions),
   ]);
   const compare = (a: string,b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const visuals = new Map<number,ReturnType<typeof visualEvidence>>();
+  const visualFor = (item: WardrobeItem) => {
+    const cached = visuals.get(item.id!);
+    if (cached) return cached;
+    const {role,text} = evidence.get(item.id)!;
+    const value = visualEvidence(item,role,text);
+    visuals.set(item.id!,value);
+    return value;
+  };
   for (const [role, list] of pools) {
     list.sort((a,b) => {
       const x = priority.get(a.id!)!, y = priority.get(b.id!)!;
@@ -518,6 +530,17 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
       if (!colors.has(item.color)) shortlist.add(item);
       colors.add(item.color);
       if (shortlist.size === 8) break;
+    }
+    // In a monochrome wardrobe, fill remaining places with different cuts
+    // and surfaces before filling from interchangeable copies.
+    if (options.compareWeeklyLooks && shortlist.size < 8) {
+      const details = new Set([...shortlist].map(p => visualDetail(visualFor(p))));
+      for (const item of list) {
+        const detail = visualDetail(visualFor(item));
+        if (!details.has(detail)) shortlist.add(item);
+        details.add(detail);
+        if (shortlist.size === 8) break;
+      }
     }
     for (const item of list) {
       if (shortlist.size === 8) break;
@@ -539,16 +562,29 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
   const paletteCache = new Map<string, ReturnType<typeof scorePalette>>();
   const cache = new Map([...pools.values()].flat().map(p => [p.id, garmentColors(p)]));
   const features = new Map([...pools.values()].flat().map(item => {
-    const text = [textField(item.name), textField(item.subCategory), textField(item.style), ...textList(item.tags)].join(" ").toLowerCase();
+    const { role, text } = evidence.get(item.id)!;
     return [item.id, {
-      relaxed: /oversized|boxy|wide.leg|relaxed/.test(text),
-      slim: /slim|fitted|tapered/.test(text),
-      pattern: textField(item.pattern).trim().toLowerCase(),
-      weather: weatherFeatures(item,roleOf(item),evidence.get(item.id)!.text),
+      visual: visualFor(item),
+      weather: weatherFeatures(item,role,text),
       occasionMatch: priority.get(item.id!)!.tagged,
-      texture: /cable.knit|corduroy|ribbed|suede|velvet/.test(text),
     }];
   }));
+  const identities = new Map<number,ReturnType<typeof visualIdentity>>();
+  const identity = (id: number) => {
+    const cached = identities.get(id);
+    if (cached) return cached;
+    const item = unique.get(id)!;
+    const value = visualIdentity(visualFor(item),item);
+    identities.set(id,value);
+    return value;
+  };
+  const visualHistory = options.compareWeeklyLooks
+    ? [...previousOutfits,options.replaceOutfit ?? []].filter(ids => ids.length && ids.every(id => evidence.has(id))).map(ids => ids.map(identity))
+    : [];
+  // Where multiple roles can supply competing focal prints, keep the
+  // maximum repeat cost below even the Creative two-print penalty (5).
+  const competingPrints = (seen.size || replaced) && [...pools.values()].filter(list =>
+    list.some(item => visualFor(item).print?.weight === 3)).length > 1;
   let best: CuratedOutfit | undefined;
   let highest = -Infinity;
   const choices: { key:string; rank:number; outfit:CuratedOutfit }[] = [];
@@ -571,15 +607,11 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
     }
     const known = items.map(p => features.get(p.id)!);
     const conditions = scoreWeather(known.map(f => f.weather),weather);
-    const patterns = known.filter(f => f.pattern && !["solid","plain","unknown"].includes(f.pattern)).length;
-    const patternPenalty = patterns > 1 ? mode === "everyday" ? 4 : 1 : 0;
-    const balancedFit = base.length === 2 && (features.get(base[0].id)!.relaxed && features.get(base[1].id)!.slim
-      || features.get(base[0].id)!.slim && features.get(base[1].id)!.relaxed);
+    const visual = composition(known.map(f => f.visual),mode);
+    const {patternPenalty,patternScore,silhouetteScore,textureScore} = visual;
     const occasionScore = Math.min(4, known.filter(f => f.occasionMatch).length * 2);
-    const silhouetteScore = balancedFit ? 3 : 0;
     const preferenceScore = Math.min(3, items.filter(p => p.favorite).length);
-    const textureScore = mode === "creative" && known.some(f => f.texture) ? 2 : 0;
-    const bonusScore = Math.min(10, occasionScore + silhouetteScore + preferenceScore + textureScore);
+    const bonusScore = Math.min(10, occasionScore + silhouetteScore + preferenceScore + textureScore + patternScore);
     const score = Math.max(0,color.score + formality.score + conditions.score + bonusScore - patternPenalty);
     const repetitionIds = options.avoidRepeatCore ? [...base, ...(shoe ? [shoe] : [])].map(p => p.id!) : ids;
     const key = signature(repetitionIds);
@@ -595,9 +627,13 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
     const uncertainShoe = tailored && shoe && !shoeLevel;
     // One tier exceeds the full 0–100 styling range and bounded history costs.
     const tier = (mismatch ? -2 : uncertainShoe ? -1 : 0) * 20 + conditions.score;
-    const noveltyCost = seen.has(key) ? 12 : key === replaced ? 10 : 0;
-    const rank = tier * 150 + score + (colors.length < 2 ? 24 : 0) - noveltyCost
-      - Math.min(3, 3 * items.reduce((sum,p) => sum + useCount(p),0) / items.length)
+    // A day explicitly being regenerated counts as used too. Otherwise a
+    // familiar base can cost the last unused core more than keeping the day.
+    const noveltyCost = seen.has(key) || (options.compareWeeklyLooks && key === replaced) ? 12 : key === replaced ? 10 :
+      visualHistory.length ? weeklyVisualCost(repetitionIds.map(identity),visualHistory) : 0;
+    const reuseCost = Math.min(3, 3 * items.reduce((sum,p) => sum + useCount(p),0) / items.length);
+    const rank = tier * 150 + score + (colors.length < 2 ? 24 : 0)
+      - (noveltyCost + reuseCost) * (competingPrints ? 0.2 : 1)
       + (base.length === 1 && options.preferAlternativeStructures ? 2 : 0);
     if (!layer && !accent) {
       const index = finalists.findIndex(candidate => rank > candidate.rank);
@@ -618,8 +654,9 @@ export function generateDeterministicOutfit(options: OutfitOptions): OutfitRecom
       onePiece, footwear: shoe, outerwear, accessory: pieces.find(p => p.role === "accessory")?.item,
       occasion, structure: onePiece ? "one_piece" : !shoe ? "partial_top_bottom" : outerwear ? "layered" : "standard",
       harmonyScore: score / 10, harmonyPercentage: score,
-      breakdown: { colorScore: color.score, formalityScore: formality.score, weatherScore: conditions.score, bonusScore, occasionScore, silhouetteScore, preferenceScore, textureScore, patternPenalty },
-      reasoning: [color.reasoning,formality.reasoning,conditions.reasoning,balancedFit && "A fitted piece balances the relaxed cut.",occasionScore && "Includes pieces tagged for this occasion.",patternPenalty && "Multiple recorded patterns compete for attention.",!shoe && missingExplanation].filter(Boolean).join(" "),
+      breakdown: { colorScore: color.score, formalityScore: formality.score, weatherScore: conditions.score, bonusScore, occasionScore, silhouetteScore, preferenceScore, textureScore, patternPenalty, patternScore },
+      reasoning: [color.reasoning,formality.reasoning,conditions.reasoning,visual.fitNote,visual.patternNote,
+        visual.textureNote,occasionScore && "Includes pieces tagged for this occasion.",!shoe && missingExplanation].filter(Boolean).join(" "),
       isPartial: !shoe, missingCategory: !shoe ? "footwear" : undefined,
       missingReason: !shoe ? missingReason : undefined, missingExplanation: !shoe ? missingExplanation : undefined,
     };
