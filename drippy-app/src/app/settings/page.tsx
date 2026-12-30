@@ -232,12 +232,12 @@ export default function SettingsPage() {
   };
 
   const handleResetData = async () => {
-    if (!confirm("Delete all garments, saved outfits and planned slots and load sample garments? This cannot be undone.")) {
+    if (!confirm("Delete all garments, saved outfits and planned slots and load sample garments? Private try-on history stays on this device. This cannot be undone.")) {
       return;
     }
     setIsResetting(true);
     try {
-      await db.transaction("rw", db.wardrobe_items, db.outfits, db.planned_slots, async () => {
+      await db.transaction("rw", db.wardrobe_items, db.outfits, db.planned_slots, db.originals, async () => {
         await clearWardrobeAndPlannerData();
         await loadSampleWardrobe(false);
       });

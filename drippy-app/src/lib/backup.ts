@@ -2,16 +2,18 @@ import {normalizeCategoryToRole} from "./outfit-engine";
 import {db, visitWardrobe, planGarmentRoles, type WardrobeItem, type Outfit, type PlanSlot} from "./db";
 import {getConfiguredLocation, type ConfiguredLocation} from "./weather";
 
-interface Backup {version:1; wardrobe:WardrobeItem[]; outfits:Outfit[]; slots:PlanSlot[]; location:ConfiguredLocation|null}
-export async function exportBackup(): Promise<Backup> {
+import { DETAILS } from "./evidence";
+import type {Preview} from "./db";
+interface Backup { originals?:{id:number;image:string}[]; previews?:Preview[];version:1; wardrobe:WardrobeItem[]; outfits:Outfit[]; slots:PlanSlot[]; location:ConfiguredLocation|null}
+export async function exportBackup(privateImages=false): Promise<Backup> {
   return db.transaction("r",db.tables,async()=>({
-    version:1 as const, wardrobe:await db.wardrobe_items.toArray(), outfits:await db.outfits.toArray(),
+    version:1 as const, originals:await db.originals.toArray(), ...(privateImages?{previews:await db.previews.toArray()}:{}), wardrobe:await db.wardrobe_items.toArray(), outfits:await db.outfits.toArray(),
     slots:await db.planned_slots.toArray(), location:getConfiguredLocation(),
   }));
 }
 // Keep the v1 JSON shape and one consistent database snapshot without
 // holding every original plus one inventory-sized JSON string in JS.
-export function exportBackupBlob(): Promise<Blob> {
+export function exportBackupBlob(privateImages=false): Promise<Blob> {
   return db.transaction("r", db.tables, async () => {
     const parts: BlobPart[] = ['{"version":1,"wardrobe":['];
     let pending: string[] = [];
@@ -25,7 +27,14 @@ export function exportBackupBlob(): Promise<Blob> {
         pending = [];
       }
     });
-    parts.push(...pending, '],"outfits":', JSON.stringify(await db.outfits.toArray()),
+    parts.push(...pending, '],"originals":[');
+    let comma="";
+    await db.originals.each(row=>{parts.push(new Blob([comma,JSON.stringify(row)]));comma=",";});
+    if(privateImages){
+      parts.push('],"previews":[');comma="";
+      await db.previews.each(row=>{parts.push(new Blob([comma,JSON.stringify(row)]));comma=",";});
+    }
+    parts.push('],"outfits":', JSON.stringify(await db.outfits.toArray()),
       ',"slots":', JSON.stringify(await db.planned_slots.toArray()),
       ',"location":', JSON.stringify(getConfiguredLocation()), "}");
     return new Blob(parts, { type: "application/json" });
@@ -71,7 +80,10 @@ export function parseBackup(value:unknown): Backup {
         if (!String(row.category).trim()) throw new Error(label + " needs a category.");
         if (!strings(row.tags) || !strings(row.season)) throw new Error(label + " needs text lists for tags and season.");
         if (!flag(row.favorite) || !timestamp(row.createdAt)) throw new Error(label + " has an invalid favorite flag or creation time.");
-        optionalFields(label, row, ["subCategory", "secondaryColor", "pattern", "style", "formality", "brand"], text, "text");
+        if(row.evidence!==undefined&&(!record(row.evidence)||Object.values(row.evidence).some(e=>!record(e)||
+          !["high","medium","low","unknown"].includes(String(e.confidence))||typeof e.confidence!=="string"||
+          !["inferred","observed","user","unknown"].includes(String(e.source))||typeof e.source!=="string"))) throw Error("Invalid evidence.");
+        optionalFields(label, row, [...DETAILS, "brand"], text, "text");
         optionalFields(label, row, ["occasions"], strings, "a list of text labels");
         optionalFields(label, row, ["isSample", "inLaundry"], flag, "true or false");
         optionalFields(label, row, ["updatedAt"], timestamp, "a valid timestamp");
@@ -111,6 +123,18 @@ export function parseBackup(value:unknown): Backup {
       }
     }
   }
+  for(const key of ["originals","previews"] as const){
+    if(value[key]===undefined) continue;
+    const rows=value[key], seen=new Set<number>();
+    if(!Array.isArray(rows)) throw Error("Invalid photo archive.");
+    for(const row of rows){
+      if(!record(row)||!positiveId(row.id)||seen.has(row.id)||typeof row.image!=="string"||
+        row.image.length>14_000_000||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(row.image) ||
+        (key==="originals"?!garments.has(row.id):!strings(row.names)||!timestamp(row.createdAt)||!flag(row.verified)))
+        throw Error("Invalid or duplicate photo in backup.");
+      seen.add(row.id);
+    }
+  }
   const loc=value.location;
   if(loc!==null && (!record(loc)||typeof loc.name!=="string"||(loc.type !== "manual" && loc.type !== "geolocation")||typeof loc.latitude!=="number"||!Number.isFinite(loc.latitude)||Math.abs(loc.latitude)>90||typeof loc.longitude!=="number"||!Number.isFinite(loc.longitude)||Math.abs(loc.longitude)>180))throw new Error("Invalid location in backup.");
   if (record(loc)) optionalFields("Location", loc, ["country", "admin1"], text, "text");
@@ -119,7 +143,12 @@ export function parseBackup(value:unknown): Backup {
 export async function restoreBackup(value:unknown){
   const backup=parseBackup(value);
   await db.transaction("rw",db.tables,async()=>{
-    for(const table of db.tables) await table.clear();
+    for(const table of db.tables) if(table.name!=="previews") await table.clear();
+    if(backup.previews){
+      await db.previews.clear();
+      await db.previews.bulkAdd(backup.previews);
+    }
+    if(backup.originals) await db.originals.bulkAdd(backup.originals);
     await db.wardrobe_items.bulkAdd(backup.wardrobe);
     await db.outfits.bulkAdd(backup.outfits);
     await db.planned_slots.bulkAdd(backup.slots);

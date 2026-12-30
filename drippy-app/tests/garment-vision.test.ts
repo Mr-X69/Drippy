@@ -14,12 +14,22 @@ const suggestion = {
   name: "Printed dress", category: "One-piece", color: "Black", secondaryColor: "White",
   pattern: "floral", formality: "casual", uncertain: true, occasions: [],
 };
+// The route now verifies the full image, including decoded pixels.
+import sharp from "sharp";
+const bytes=await sharp({create:{width:100,height:100,channels:3,background:"navy"}}).jpeg().toBuffer();
 const request = (signal?: AbortSignal) => new NextRequest("http://localhost/api/autotag", {
-  method: "POST", body: JSON.stringify({ image: "data:image/jpeg;base64,/9j/AA==" }), signal,
+  method: "POST", body: JSON.stringify({ image: "data:image/jpeg;base64,"+bytes.toString("base64") }), signal,
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("garment intake", () => {
+  it("rejects a forged JPEG before contacting Gemini",async()=>{
+    vi.stubEnv("GEMINI_API_KEY","synthetic");
+    const invalid=new NextRequest("http://localhost/api/autotag",{method:"POST",body:JSON.stringify({image:"data:image/jpeg;base64,/9j/AA=="})});
+    const before=generateContent.mock.calls.length;
+    expect((await POST(invalid)).status).toBe(400);
+    expect(generateContent.mock.calls.length).toBe(before);
+  });
   it("returns validated, editable metadata and uncertainty from the provider", async () => {
     vi.stubEnv("GEMINI_API_KEY", "synthetic");
     vi.stubEnv("GEMINI_MODEL", "configured-model");

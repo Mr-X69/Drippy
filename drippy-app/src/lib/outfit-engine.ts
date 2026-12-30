@@ -155,7 +155,7 @@ function garmentEvidence(item: WardrobeItem): FormalityEvidence {
   // alone is not evidence that a garment is tailored.
   const tags = textList(item.tags).filter(tag => tag.toLowerCase() !== "presentation / formal");
   const text = [textField(item.name), textField(item.subCategory), textField(item.style),
-    textField(item.category), ...tags].join(" ").toLowerCase().replace(/[-_]+/g, " ");
+    textField(item.category), ...[item.material,item.texture,item.silhouette,item.fit,item.sleeves,item.length,item.waist,item.collar,item.neckline,item.layering,item.function].map(textField), ...tags].join(" ").toLowerCase().replace(/[-_]+/g, " ");
   const shoe = role === "footwear";
   const swim = /\b(swimwear|swimsuits?|swim(?:ming)? (?:trunks?|shorts?|suits?)|board ?shorts?|bikinis?|rash guards?)\b/.test(text);
   const leisureOnly = swim || (shoe && /\b(slides?|slippers?|flip ?flops?|thongs?|shower shoes?|pool shoes?|beach shoes?|grip socks?)\b/.test(text));

@@ -164,7 +164,8 @@ export default function ClosetPage() {
         const matchesColor = item.color?.toLowerCase().includes(query);
         const matchesSub = item.subCategory?.toLowerCase().includes(query);
         const matchesTags = item.tags?.some((t) => t.toLowerCase().includes(query));
-        if (!matchesName && !matchesBrand && !matchesColor && !matchesSub && !matchesTags) {
+        const detail=[item.texture,item.material,item.fit,item.silhouette,item.pattern,item.shade,item.secondaryColor].some(s=>s?.toLowerCase().includes(query));
+        if (!detail && !matchesName && !matchesBrand && !matchesColor && !matchesSub && !matchesTags) {
           return false;
         }
       }

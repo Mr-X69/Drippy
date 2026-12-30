@@ -1,6 +1,8 @@
 "use client";
 
-import { prepareGarmentPhoto } from "@/lib/garment-photo";
+import { processPhoto,type Photo } from "@/lib/garment-photo";
+import { list,reviewed,type Evidence } from "@/lib/evidence";
+import { GarmentReview,PhotoReview } from "./GarmentReview";
 import ModalSheet from "./ModalSheet";
 import React, { useCallback, useState, useRef, useEffect } from "react";
 import Image from "next/image";
@@ -21,7 +23,7 @@ import {
   Plus,
 } from "lucide-react";
 import {
-  db,
+  db,saveIntake,
   GarmentCategory,
   LaundryStatus,
   WardrobeItem,
@@ -32,7 +34,7 @@ import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
 import { getNeutralPlaceholder } from "@/lib/placeholders";
 
 import { parseReceipt } from "@/lib/receipt-import";
-import { VisionQueue, requestSuggestion, DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
+import { OCCASIONS,visionColors, VisionQueue, requestSuggestion, DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
 
 export { CLOTHING_COLORS, type PracticalColor };
 
@@ -55,12 +57,7 @@ const CATEGORY_CHIPS: { label: string; value: GarmentCategory }[] = [
 ];
 
 // Occasion options
-const OCCASION_PILLS = [
-  "College Casual",
-  "Presentation / Formal",
-  "Fest / Traditional",
-  "Lab Day",
-];
+const OCCASION_PILLS = OCCASIONS;
 
 export interface QueuedBulkWardrobeItem extends GarmentDetails {
   id: string;
@@ -71,6 +68,8 @@ export interface QueuedBulkWardrobeItem extends GarmentDetails {
   colorHex: string;
   brand?: string;
   occasions?: string[];
+  photo?:Photo;
+  evidence?:Evidence;
   status?: "pending" | "analyzing" | "done" | "error";
   errorMessage?: string;
   uncertain?: boolean;
@@ -112,6 +111,8 @@ export function resolveColorFromAi(colorRaw?: unknown): PracticalColor {
   const exact = CLOTHING_COLORS.find((c) => c.name.toLowerCase() === cleanColor);
   if (exact) return exact;
 
+  if(colorRaw==="Unspecified")return {name:"Unspecified",hex:""};
+  if(visionColors.includes(colorRaw))return {name:colorRaw,hex:colorRaw};
   // 2. Specific nuances before generic words
   if (cleanColor.includes("cream") || cleanColor.includes("off-white") || cleanColor.includes("ivory")) {
     return CLOTHING_COLORS.find((c) => c.name === "Cream")!;
@@ -174,6 +175,8 @@ export default function AddGarmentModal({
 
   // Single Photo Form State
   const [details, setDetails] = useState<GarmentDetails>({});
+  const [photo,setPhoto]=useState<Photo>();
+  const [evidence,setEvidence]=useState<Evidence>({});
   const dirty = useRef(new Set<string>());
   const bulkDirty = useRef(new Map<string, Set<string>>());
   const [queue] = useState(() => new VisionQueue());
@@ -241,7 +244,7 @@ export default function AddGarmentModal({
     setLaundryStatus("clean");
     setSelectedColor({ name: "Unspecified", hex: "" });
     setIsColorDropdownOpen(false);
-    setImageUrl("");
+    setPhoto(undefined);setEvidence({});setImageUrl("");
     setIsUrlInputOpen(false);
     setUrlDraft("");
     setIsSubmitting(false);
@@ -315,7 +318,7 @@ export default function AddGarmentModal({
   if (!isOpen) return null;
 
   // Auto-tag piece with Gemini Flash via Route Handler
-  const autoTagWithGemini = async (base64Image: string) => {
+  const autoTagWithGemini = async (base64Image: string,reuse=false) => {
     if (!base64Image) return;
 
     // Prevent duplicate in-flight requests on the same image
@@ -338,8 +341,9 @@ export default function AddGarmentModal({
     setAiErrorMessage(null);
 
     try {
-      const data = await requestSuggestion(base64Image, controller.signal);
+      const data = await requestSuggestion(base64Image, controller.signal,reuse);
       if (abortControllerRef.current === controller && !controller.signal.aborted) {
+        setEvidence(reviewed(data.evidence??{},dirty.current));
         if (!dirty.current.has("name")) setName(data.name);
         if (!dirty.current.has("category")) setCategory(parseCategoryFromAi(data.category));
         if (!dirty.current.has("color")) setSelectedColor(resolveColorFromAi(data.color));
@@ -369,16 +373,16 @@ export default function AddGarmentModal({
   };
 
   // Analyze single item in bulk queue
-  const analyzeBulkItem = (itemId: string, image: string) => {
+  const analyzeBulkItem = (itemId: string, image: string,reuse=false) => {
     queue.enqueue(itemId, async signal => {
       setBulkQueue(prev => prev.map(item => item.id === itemId ? { ...item, status: "analyzing", errorMessage: undefined } : item));
       try {
-        const data = await requestSuggestion(image, signal);
+        const data = await requestSuggestion(image, signal,reuse);
         if (signal.aborted) return;
         setBulkQueue(prev => prev.map(item => {
           if (item.id !== itemId) return item;
           const edits = bulkDirty.current.get(itemId);
-          const next: QueuedBulkWardrobeItem = { ...item, status: "done", uncertain: data.uncertain, occasions: data.occasions };
+          const next: QueuedBulkWardrobeItem = { ...item, status: "done", uncertain: data.uncertain, evidence:reviewed(data.evidence??{},edits), occasions: edits?.has("occasions")?item.occasions:data.occasions };
           if (!edits?.has("name")) next.name = data.name;
           if (!edits?.has("category")) next.category = parseCategoryFromAi(data.category);
           if (!edits?.has("colorHex")) next.colorHex = resolveColorFromAi(data.color).hex;
@@ -398,7 +402,7 @@ export default function AddGarmentModal({
     Object.keys(updates).forEach(key => edits.add(key));
     bulkDirty.current.set(id, edits);
     setBulkQueue((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
+      prev.map((item) => (item.id === id ? { ...item, ...updates, evidence:reviewed(item.evidence??{},edits) } : item))
     );
   };
 
@@ -410,10 +414,19 @@ export default function AddGarmentModal({
     setAiSuccessMessage(null);
     setAiErrorMessage(null);
     try {
-      const photo = await prepareGarmentPhoto(file);
+      const photo = await processPhoto(file);
       if (generation !== selection.current) return;
-      setImageUrl(photo);
-      void autoTagWithGemini(photo);
+      // Never carry predictions from a previous file into a failed replacement.
+      if(!dirty.current.has("name"))setName("");
+      if(!dirty.current.has("category"))setCategory("tops");
+      if(!dirty.current.has("color"))setSelectedColor({name:"Unspecified",hex:""});
+      if(!dirty.current.has("occasions"))setSelectedOccasions([]);
+      const retained=Object.fromEntries(Object.entries(details).filter(([k])=>dirty.current.has(k)));
+      setDetails(retained);setEvidence({});
+      setPhoto(photo);
+      const selected=photo.cutout??photo.original;
+      setImageUrl(selected);
+      void autoTagWithGemini(selected,true);
     } catch (error) {
       if (generation === selection.current) setSaveError(error instanceof Error ? error.message : "Could not load photo.");
     } finally {
@@ -445,9 +458,10 @@ export default function AddGarmentModal({
 
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      let base64: string;
+      let base64: string, photo:Photo;
       try {
-        base64 = await prepareGarmentPhoto(file);
+        photo=await processPhoto(file);
+        base64=photo.cutout??photo.original;
       } catch (error) {
         if (generation !== session.current) return;
         setSaveError(file.name + " skipped. " + (error instanceof Error ? error.message : "Invalid photo."));
@@ -465,7 +479,7 @@ export default function AddGarmentModal({
           id,
           name: cleanName || `Piece #${bulkQueue.length + index + 1}`,
           category: bulkCategory,
-          imageUrl: base64,
+          imageUrl: base64,photo,
           colorHex: "",
           brand: "",
           status: "pending",
@@ -477,7 +491,7 @@ export default function AddGarmentModal({
       setBulkQueue((prev) => [...prev, ...newItems]);
       // Process newly queued items with Gemini Vision
       newItems.forEach((item) => {
-        analyzeBulkItem(item.id, item.imageUrl);
+        analyzeBulkItem(item.id, item.imageUrl,true);
       });
     }
 
@@ -488,7 +502,7 @@ export default function AddGarmentModal({
 
   // Toggle Occasion Pills
   const toggleOccasion = (occ: string) => {
-    dirty.current.add("occasions");
+    dirty.current.add("occasions");setEvidence(reviewed(evidence,dirty.current));
     setSelectedOccasions((prev) =>
       prev.includes(occ) ? prev.filter((o) => o !== occ) : [...prev, occ]
     );
@@ -532,23 +546,23 @@ export default function AddGarmentModal({
       const newGarment: Omit<WardrobeItem, "id"> = {
         name: name.trim(),
         category,
-        ...details,
+        ...details,evidence:reviewed(evidence,dirty.current),
         brand: brand.trim() || undefined,
         color: selectedColor.hex,
         imageUrl: finalImage,
         tags: [
           category,
-          laundryStatus,
+          laundryStatus,...list(details.keywords),
           ...selectedOccasions.map((o) => o.toLowerCase()),
         ],
-        season: ["all-season"],
+        season: details.seasons?list(details.seasons):["all-season"],
         occasions: selectedOccasions,
         laundryStatus,
         favorite: false,
         createdAt: Date.now(),
       };
 
-      const newId = await db.wardrobe_items.add(newGarment);
+      const [newId] = await saveIntake([newGarment],[photo?.cutout===imageUrl?photo?.original:undefined]);
 
       if (onGarmentAdded) {
         onGarmentAdded({ ...newGarment, id: Number(newId) });
@@ -575,25 +589,22 @@ export default function AddGarmentModal({
         category: q.category,
         ...Object.fromEntries(DETAIL_FIELDS.map(key => [key, q[key]])),
         brand: q.brand?.trim() || undefined,
-        color: q.colorHex,
+        color: q.colorHex,evidence:reviewed(q.evidence??{},bulkDirty.current.get(q.id)),
         imageUrl: q.imageUrl,
         tags: [
           q.category,
           "clean",
-          "bulk-import",
+          "bulk-import",...list(q.keywords),
           ...(q.occasions || []).map((o) => o.toLowerCase()),
         ],
-        season: ["all-season"],
+        season: q.seasons?list(q.seasons):["all-season"],
         occasions: q.occasions || [],
         laundryStatus: "clean",
         favorite: false,
         createdAt: Date.now(),
       }));
 
-      const [firstId] = await db.transaction("rw", db.wardrobe_items, () =>
-        db.wardrobe_items.bulkAdd(itemsToAdd, { allKeys: true })
-      );
-
+      const [firstId] = await saveIntake(itemsToAdd,bulkQueue.map(q=>q.photo?.cutout===q.imageUrl?q.photo?.original:undefined));
       if (onGarmentAdded && itemsToAdd.length > 0) {
         onGarmentAdded({ ...itemsToAdd[0], id: firstId });
       }
@@ -736,6 +747,7 @@ export default function AddGarmentModal({
           </div>
         )}
 
+        {intakeMode!=="receipt"&&<p className="mx-5 text-xs text-stone-600">Choosing a photo sends a resized copy to Google Gemini for suggestions. Use garment-only images on a plain backdrop.</p>}
         {/* AI Error Notification Banner with Retry action */}
         {aiErrorMessage && (
           <div className="mx-5 mt-2 p-2.5 bg-[#FDF2F0] border border-[#E08A7C]/40 rounded-xl text-xs text-[#9A4C3D] flex items-center justify-between gap-2 animate-in fade-in">
@@ -879,7 +891,7 @@ export default function AddGarmentModal({
                       type="button"
                       onClick={() => {
                         cancelAnalysis();
-                        setImageUrl("");
+                        setPhoto(undefined);setImageUrl("");
                       }}
                       className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-[#1A1A1A]/80 text-[#F9F8F6] hover:bg-black transition-all shadow-xs backdrop-blur-xs cursor-pointer z-30"
                       title="Remove Photo"
@@ -972,7 +984,7 @@ export default function AddGarmentModal({
                           selection.current++;
                           setReadingPhoto(false);
                           abortControllerRef.current?.abort();
-                          setImageUrl(urlDraft.trim());
+                          setPhoto(undefined);setImageUrl(urlDraft.trim());
                           setIsUrlInputOpen(false);
                         }
                       }}
@@ -1003,19 +1015,15 @@ export default function AddGarmentModal({
                   required
                   placeholder="e.g. Pleated Slate Wool Trousers"
                   value={name}
-                  onChange={(e) => { dirty.current.add("name"); setName(e.target.value); }}
+                  onChange={(e) => { dirty.current.add("name");setEvidence(reviewed(evidence,dirty.current)); setName(e.target.value); }}
                   className="w-full bg-[#FFFFFF] border border-[#EAE7E1] rounded-xl px-3.5 py-2.5 text-xs text-[#1A1A1A] placeholder-[#8C887B] focus:outline-none focus:ring-1 focus:ring-[#2D3A2F]"
                 />
               </div>
 
               <SecondaryColor value={details.secondaryColor} onChange={secondaryColor => { dirty.current.add("secondaryColor"); setDetails({ ...details, secondaryColor }); }} />
-              <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary>
-                <div className="mt-2 grid grid-cols-2 gap-2">{DETAIL_FIELDS.filter(key => key !== "secondaryColor").map(key => <label key={key} className="text-xs">
-                  {key === "subCategory" ? "Subcategory" : key}
-                  <input value={details[key] ?? ""} onChange={e => { dirty.current.add(key); setDetails({ ...details, [key]: e.target.value }); }}
-                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" />
-                </label>)}</div>
-              </details>
+              <PhotoReview photo={photo} current={imageUrl} choose={v=>{if(isAIExtracting)cancelAnalysis();setImageUrl(v);}}/>
+              <GarmentReview value={details} color={selectedColor.name} setColor={s=>{dirty.current.add("color");setEvidence(reviewed(evidence,dirty.current));setSelectedColor(resolveColorFromAi(s));}}
+                evidence={evidence} change={(k,v)=>{dirty.current.add(k);setEvidence(reviewed(evidence,dirty.current));setDetails({...details,[k]:v});}}/>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-semibold uppercase tracking-widest text-[#8C887B] block mb-1">
@@ -1071,7 +1079,7 @@ export default function AddGarmentModal({
                               key={c.name}
                               type="button"
                               onClick={() => {
-                                dirty.current.add("color");
+                                dirty.current.add("color");setEvidence(reviewed(evidence,dirty.current));
                                 setSelectedColor(c);
                                 setIsColorDropdownOpen(false);
                               }}
@@ -1114,7 +1122,7 @@ export default function AddGarmentModal({
                     <button
                       key={chip.value}
                       type="button"
-                      onClick={() => { dirty.current.add("category"); setCategory(chip.value); }}
+                      onClick={() => { dirty.current.add("category");setEvidence(reviewed(evidence,dirty.current)); setCategory(chip.value); }}
                       className={cn(
                         "px-3.5 py-1.5 rounded-full text-xs font-medium tracking-wide transition-all whitespace-nowrap select-none active:scale-95 border",
                         isSelected
@@ -1371,7 +1379,7 @@ export default function AddGarmentModal({
                               style={{ backgroundColor: item.colorHex }}
                             />
                             <select aria-label="Garment color" value={item.colorHex} onChange={e => updateBulkItem(item.id, { colorHex: e.target.value })}>
-                              <option value="">Unspecified</option>{CLOTHING_COLORS.map(c => <option key={c.hex} value={c.hex}>{c.name}</option>)}
+                              <option value="">Unspecified</option>{item.colorHex&&!item.colorHex.startsWith("#")&&<option>{item.colorHex}</option>}{CLOTHING_COLORS.map(c => <option key={c.hex} value={c.hex}>{c.name}</option>)}
                             </select>
                           </div>
                           <SecondaryColor value={item.secondaryColor} onChange={secondaryColor => updateBulkItem(item.id, { secondaryColor })} />
@@ -1387,6 +1395,10 @@ export default function AddGarmentModal({
                             </span>
                           )}
                         </div>
+                        <PhotoReview photo={item.photo} current={item.imageUrl} choose={imageUrl=>updateBulkItem(item.id,{imageUrl})}/>
+                        <GarmentReview value={item} color={CLOTHING_COLORS.find(c=>c.hex===item.colorHex)?.name??item.colorHex} setColor={s=>updateBulkItem(item.id,{colorHex:resolveColorFromAi(s).hex})}
+                          change={(k,v)=>updateBulkItem(item.id,{[k]:v})} evidence={item.evidence}/>
+                        <label className="text-xs">Occasions<input className="w-full rounded border p-1" value={item.occasions?.join(",")??""} onChange={e=>updateBulkItem(item.id,{occasions:e.target.value.split(",")})}/></label>
                       </div>
                     </div>
                   ))}

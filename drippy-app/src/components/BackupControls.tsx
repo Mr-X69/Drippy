@@ -3,6 +3,7 @@ import {useState} from "react";
 import {exportBackupBlob,parseBackup,restoreBackup} from "@/lib/backup";
 import {clearConfiguredLocation,setConfiguredLocation} from "@/lib/weather";
 export default function BackupControls(){
+  const [include,setInclude]=useState(false);
   const [backup,setBackup]=useState<ReturnType<typeof parseBackup>|null>(null);
   const [status,setStatus]=useState("");
   const [progress, setProgress] = useState("");
@@ -11,7 +12,7 @@ export default function BackupControls(){
     setStatus("");
     setProgress("Preparing backup…");
     try {
-      const url = URL.createObjectURL(await exportBackupBlob());
+      const url = URL.createObjectURL(await exportBackupBlob(include));
       try {
         const link = document.createElement("a");
         link.href = url;
@@ -40,7 +41,7 @@ export default function BackupControls(){
     }
   }
   async function restore() {
-    if (!backup || !confirm("Replace all garments, saved looks, planner slots and location settings with this backup?")) return;
+    if (!backup || !confirm((backup.previews?"Replace private try-on history too? ":"")+"Replace all garments, saved looks, planner slots and location settings with this backup?")) return;
     setProgress("Restoring wardrobe…");
     try {
       const location = await restoreBackup(backup);
@@ -53,6 +54,8 @@ export default function BackupControls(){
     }
   }
   return <section className="rounded-2xl bg-white p-4 space-y-3"><h2 className="font-serif text-xl">Wardrobe backup</h2>
+    <label className="block text-sm"><input type="checkbox" checked={include} onChange={e=>setInclude(e.target.checked)}/> Include private try-on history in this unencrypted file</label>
+    {backup?.previews && <p>Also replaces private try-on history ({backup.previews.length} images).</p>}
     <button className="rounded-full bg-[#2D3A2F] px-4 py-2.5 text-sm font-medium text-white" disabled={busy} onClick={download}>Download backup</button>
     <label className="block">Preview a backup<input className="mt-2 block min-h-11 w-full max-w-full text-xs file:mr-2 file:rounded-full file:bg-[#edf1da] file:px-3 file:py-2.5" type="file" accept=".json" disabled={busy} onChange={e => void preview(e.target.files?.[0])} /></label>
     {backup && <div><p>{backup.wardrobe.length} garments · {backup.outfits.length} looks · {backup.slots.length} slots</p><button className="mt-3 rounded-xl border border-[#944b35] px-3 py-2.5 text-sm text-[#833a29]" disabled={busy} onClick={restore}>Replace wardrobe with this backup</button></div>}

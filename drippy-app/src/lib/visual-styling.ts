@@ -31,7 +31,7 @@ function describePrint(value: string, text: string) {
 
 export function visualEvidence(item: WardrobeItem, role: GarmentRole | "unknown", text: string) {
   const pattern = typeof item.pattern === "string" ? item.pattern.toLowerCase().trim().replace(/[-_]+/g," ") : "";
-  const print = describePrint(pattern,text);
+  const print = describePrint(pattern ? [item.patternScale,item.density,item.contrast,item.dominance,pattern].filter(Boolean).join(" ").toLowerCase() : "",text);
   const shape = text.match(/\b(oversized(?! (?:checks?|plaid|prints?|graphic|floral|stripes?)\b)|boxy|wide leg|relaxed|baggy|slim|fitted|skinny|tapered|straight|regular fit)\b/)?.[0];
   const cut = !shape ? undefined : ["straight","regular fit"].includes(shape) ? "straight"
     : ["slim","fitted","skinny","tapered"].includes(shape) ? "slim" : "loose";

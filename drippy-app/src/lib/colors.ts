@@ -117,7 +117,7 @@ const palette = CLOTHING_COLORS.map(color => {
 // Read-only approximations for imported labels. Never change the stored label,
 // the intake palette or exact custom hex coordinates.
 const shades = new Map<string,string>(Object.entries({
-  indigo:"#39447C", ivory:"#FFFFF0", maroon:"#800020", wine:"#722F37",
+  burgundy:"#800020", camel:"#C19A6B", indigo:"#39447C", ivory:"#FFFFF0", maroon:"#800020", wine:"#722F37",
   tan:"#D2B48C", grey:"#808080", "light grey":"#D3D3D3", "dark grey":"#484848",
   teal:"#008080", "dark teal":"#00595B", "light teal":"#68C9C0",
   blue:"#3264BC", "light blue":"#ADD8E6", "dark blue":"#132E65", "navy blue":"#1B263B",

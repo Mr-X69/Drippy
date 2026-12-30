@@ -12,7 +12,10 @@ export type GarmentCategory =
 
 export type LaundryStatus = "clean" | "in_wash";
 
-export interface WardrobeItem {
+import type {Attributes,Evidence} from "./evidence";
+export interface Preview {id?:number; createdAt:number; image:string; names:string[]; verified:boolean}
+export interface WardrobeItem extends Attributes {
+  evidence?: Evidence;
   id?: number;
   name: string;
   category: GarmentCategory | string;
@@ -76,6 +79,8 @@ export class DrippyDatabase extends Dexie {
   outfits!: Table<Outfit, number>;
   planned_slots!: Table<PlanSlot, number>;
 
+  originals!: Table<{id:number; image:string},number>;
+  previews!: Table<Preview,number>;
   constructor() {
     super("DrippyDB");
     this.version(1).stores({
@@ -85,6 +90,8 @@ export class DrippyDatabase extends Dexie {
     this.version(2).stores({
       planned_slots: "++id, day, track, [day+track], updatedAt",
     });
+    // Additive only. Original references and private results stay out of catalog scans.
+    this.version(3).stores({originals:"id",previews:"++id, createdAt"});
   }
 }
 
@@ -442,7 +449,7 @@ export async function auditWardrobeRecords(includeImages = true): Promise<Wardro
  * Safely removes only confirmed duplicate sample records, keeping the primary sample and all genuine user items.
  */
 export async function pruneDuplicateSamples(): Promise<{ removedCount: number; remainingCount: number }> {
-  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, db.originals, async () => {
     const audit = await auditWardrobeRecords(false);
     const idsToDelete = audit.duplicateSamples
       .map((item) => item.id)
@@ -482,7 +489,7 @@ export async function sanitizeMislabeledSampleImages(): Promise<number> {
  * Purges ALL confirmed legacy sample records, strictly preserving all genuine user garments.
  */
 export async function purgeAllLegacySamples(): Promise<{ removedCount: number; genuinePreservedCount: number }> {
-  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, db.originals, async () => {
     const audit = await auditWardrobeRecords(false);
     const idsToDelete = [...audit.legacySamples, ...audit.duplicateSamples]
       .map((item) => item.id)
@@ -501,10 +508,20 @@ export async function purgeAllLegacySamples(): Promise<{ removedCount: number; g
  * preventing dangling ID references.
  */
 export async function clearWardrobeAndPlannerData(): Promise<void> {
-  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, db.originals, async () => {
+    await db.originals.clear();
     await db.wardrobe_items.clear();
     await db.outfits.clear();
     await db.planned_slots.clear();
+  });
+}
+
+export function saveIntake(rows:WardrobeItem[],sources:(string|undefined)[]) {
+  return db.transaction("rw",db.wardrobe_items,db.originals,async()=>{
+    const ids=await db.wardrobe_items.bulkAdd(rows,{allKeys:true});
+    const originals=ids.flatMap((id,i)=>sources[i]?[{id,image:sources[i]!}]:[]);
+    if(originals.length) await db.originals.bulkAdd(originals);
+    return ids;
   });
 }
 
@@ -559,8 +576,9 @@ export async function addWardrobeItem(
  * without clearing or affecting any other wardrobe records.
  */
 export async function safeDeleteWardrobeItem(id: number): Promise<void> {
-  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, async () => {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.outfits, db.originals, async () => {
     // 1. Delete item from wardrobe_items
+    await db.originals.delete(id);
     await db.wardrobe_items.delete(id);
 
     // 2. Cascade cleanup in planned_slots: remove references
@@ -669,8 +687,9 @@ export function editWardrobeItem(
   id: number,
   changes: Partial<Omit<WardrobeItem, "id">>,
   confirmRemoval: (conflicts: string[]) => boolean,
+  source?:string,
 ) {
-  return db.transaction("rw", db.wardrobe_items, db.planned_slots, async () => {
+  return db.transaction("rw", db.wardrobe_items, db.planned_slots, db.originals, async () => {
     const original = await db.wardrobe_items.get(id);
     if (!original) throw new Error("Garment no longer exists");
     const updated = { ...original, ...changes, id };
@@ -692,6 +711,8 @@ export function editWardrobeItem(
       repairs.push(next);
     }
     if (conflicts.length && confirmRemoval(conflicts) !== true) return null;
+    if(source) await db.originals.put({id,image:source});
+    else if(updated.imageUrl!==original.imageUrl) await db.originals.delete(id);
     await db.wardrobe_items.put(updated);
     for (const slot of repairs) await db.planned_slots.put(slot);
     return updated;

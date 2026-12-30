@@ -1,6 +1,12 @@
 "use client";
 
-import { prepareGarmentPhoto } from "@/lib/garment-photo";
+import { processPhoto,type Photo } from "@/lib/garment-photo";
+import { list,userValue,type Evidence } from "@/lib/evidence";
+import { GarmentReview,PhotoReview } from "./GarmentReview";
+import {useLiveQuery} from "dexie-react-hooks";
+import {db} from "@/lib/db";
+import {parseCategoryFromAi,resolveColorFromAi} from "./AddGarmentModal";
+import {requestSuggestion,type VisionSuggestion} from "@/lib/garment-vision";
 import ModalSheet from "./ModalSheet";
 import React, { useState, useRef } from "react";
 import Image from "next/image";
@@ -23,7 +29,7 @@ import {
   WardrobeItem,
   safeDeleteWardrobeItem,
 } from "@/lib/db";
-import { DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
+import { OCCASIONS, DETAIL_FIELDS, type GarmentDetails } from "@/lib/garment-vision";
 import { cn } from "@/lib/utils";
 import { SecondaryColor } from "./SecondaryColor";
 import { CLOTHING_COLORS, type PracticalColor } from "@/lib/colors";
@@ -46,12 +52,7 @@ const CATEGORY_CHIPS: { label: string; value: GarmentCategory }[] = [
   { label: "One-Piece", value: "one-piece" },
 ];
 
-const OCCASION_PILLS = [
-  "College Casual",
-  "Presentation / Formal",
-  "Fest / Traditional",
-  "Lab Day",
-];
+const OCCASION_PILLS = OCCASIONS;
 
 export default function EditGarmentModal({
   item,
@@ -90,7 +91,13 @@ function EditGarmentSheet({
   const [category, setCategory] = useState<GarmentCategory>(
     (item.category || "tops") as GarmentCategory
   );
-  const [details, setDetails] = useState<GarmentDetails>(() => Object.fromEntries(DETAIL_FIELDS.filter(key => key !== "subCategory").map(key => [key, item[key]])));
+  const source=useLiveQuery(()=>db.originals.get(item.id!),[item.id]);
+  const [photo,setPhoto]=useState<Photo>();
+  const [suggestion,setSuggestion]=useState<VisionSuggestion>();
+  const [analyzing,setAnalyzing]=useState(false);
+  const [evidence,setEvidence]=useState<Evidence>(item.evidence??{});
+  const mark=(key:string)=>setEvidence(prev=>({...prev,[key]:userValue}));
+  const [details, setDetails] = useState<GarmentDetails>(() => Object.fromEntries(DETAIL_FIELDS.filter(key => key !== "subCategory").map(key => [key, item[key]??(key==="seasons"?item.season.join(", "):key==="keywords"?item.tags.filter(t=>![item.category,item.laundryStatus,...(item.occasions??[]).map(x=>x.toLowerCase())].includes(t)).join(", "):undefined)])));
   const [subCategory, setSubCategory] = useState(item.subCategory || "");
   const [brand, setBrand] = useState(item.brand || "");
   const [selectedColor, setSelectedColor] = useState<PracticalColor>(() => {
@@ -130,8 +137,8 @@ function EditGarmentSheet({
     setReadingPhoto(true);
     setSaveError("");
     try {
-      const photo = await prepareGarmentPhoto(file);
-      if (generation === selection.current) setImageUrl(photo);
+      const next = await processPhoto(file);
+      if (generation === selection.current){setPhoto(next);setSuggestion(undefined);setImageUrl(next.cutout??next.original);}
     } catch (error) {
       if (generation === selection.current) setSaveError(error instanceof Error ? error.message : "Could not load photo.");
     } finally {
@@ -140,6 +147,7 @@ function EditGarmentSheet({
   };
 
   const toggleOccasion = (occ: string) => {
+    mark("occasions");
     setSelectedOccasions((prev) =>
       prev.includes(occ) ? prev.filter((o) => o !== occ) : [...prev, occ]
     );
@@ -156,7 +164,7 @@ function EditGarmentSheet({
         imageUrl === item.imageUrl ? item.imageUrl : imageUrl.trim() || getNeutralPlaceholder(category, selectedColor.hex);
 
       const updatedFields: Partial<WardrobeItem> = {
-        ...details,
+        ...details,evidence,season:list(details.seasons),
         name: name.trim(),
         category,
         subCategory: subCategory.trim() || undefined,
@@ -165,7 +173,7 @@ function EditGarmentSheet({
         imageUrl: finalImage,
         tags: [
           category,
-          laundryStatus,
+          laundryStatus,...list(details.keywords),
           ...selectedOccasions.map((o) => o.toLowerCase()),
         ],
         occasions: selectedOccasions,
@@ -177,7 +185,7 @@ function EditGarmentSheet({
         window.confirm(
           "This category no longer fits these Planner roles. Saving will remove this garment from the listed roles only. Other pieces and Rest Days stay in place.\n\n" +
           conflicts.join("\n") + "\n\nSave changes and remove these assignments? Cancel keeps all records unchanged."
-        )
+        ),photo?.cutout===finalImage?photo?.original:undefined
       );
       if (!fullUpdated) return;
 
@@ -309,7 +317,7 @@ function EditGarmentSheet({
                       if (urlDraft.trim()) {
                         selection.current++;
                         setReadingPhoto(false);
-                        setImageUrl(urlDraft.trim());
+                        selection.current++;setPhoto(undefined);setSuggestion(undefined);setImageUrl(urlDraft.trim());
                         setUrlDraft("");
                         setIsUrlInputOpen(false);
                       }
@@ -332,7 +340,7 @@ function EditGarmentSheet({
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {mark("name");setName(e.target.value);}}
               placeholder="e.g. Pleated Slate Wool Trousers"
               className="w-full bg-[#FFFFFF] border border-[#EAE7E1] rounded-2xl px-4 py-3 text-xs text-[#1A1A1A] placeholder-[#8C887B] focus:outline-none focus:ring-1 focus:ring-[#2D3A2F] font-medium"
             />
@@ -350,7 +358,7 @@ function EditGarmentSheet({
                   <button
                     key={cat.value}
                     type="button"
-                    onClick={() => setCategory(cat.value)}
+                    onClick={() => {mark("category");setCategory(cat.value);}}
                     className={cn(
                       "py-2 px-3 rounded-xl text-xs font-medium tracking-wide transition-all border",
                       isSelected
@@ -387,7 +395,7 @@ function EditGarmentSheet({
               <input
                 type="text"
                 value={subCategory}
-                onChange={(e) => setSubCategory(e.target.value)}
+                onChange={(e) => {mark("subCategory");setSubCategory(e.target.value);}}
                 placeholder="e.g. Tailoring / Knitwear"
                 className="w-full bg-[#FFFFFF] border border-[#EAE7E1] rounded-2xl px-3.5 py-2.5 text-xs text-[#1A1A1A] placeholder-[#8C887B] focus:outline-none focus:ring-1 focus:ring-[#2D3A2F]"
               />
@@ -425,7 +433,7 @@ function EditGarmentSheet({
                       key={col.hex + col.name}
                       type="button"
                       onClick={() => {
-                        setSelectedColor(col);
+                        mark("color");setSelectedColor(col);
                         setIsColorDropdownOpen(false);
                       }}
                       className={cn(
@@ -517,13 +525,33 @@ function EditGarmentSheet({
             </div>
           </div>
 
-          <SecondaryColor value={details.secondaryColor} onChange={secondaryColor => { setDetails({ ...details, secondaryColor }); }} />
-          <details><summary className="cursor-pointer text-xs font-medium">Garment details</summary><div className="mt-2 grid grid-cols-2 gap-2">
-            {DETAIL_FIELDS.filter(key => key !== "subCategory" && key !== "secondaryColor").map(key => <label key={key} className="text-xs">
-              {key}
-              <input className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5" value={details[key] ?? ""} onChange={e => setDetails({ ...details, [key]: e.target.value })} />
-            </label>)}
-          </div></details>
+          <SecondaryColor value={details.secondaryColor} onChange={secondaryColor => { mark("secondaryColor");setDetails({ ...details, secondaryColor }); }} />
+          <PhotoReview current={imageUrl} photo={photo??(source&&[source.image,item.imageUrl].includes(imageUrl)?{original:source.image,cutout:item.imageUrl}:undefined)}
+            choose={s=>{selection.current++;setSuggestion(undefined);setImageUrl(s);}}/>
+          <GarmentReview skipSub value={details} change={(k,v)=>{setDetails({...details,[k]:v});setEvidence({...evidence,[k]:userValue});}}
+            color={selectedColor.name} setColor={s=>{mark("color");setSelectedColor(resolveColorFromAi(s));}} evidence={evidence}/>
+          {/^data:image\/(png|jpeg|webp);/.test(imageUrl)&&<button type="button" className="py-2 text-sm underline" disabled={analyzing||readingPhoto}
+            onClick={async()=>{
+              const generation=selection.current;
+              setAnalyzing(true);setSuggestion(undefined);setSaveError("");
+              try{
+                const data=await requestSuggestion(imageUrl,new AbortController().signal);
+                if(generation===selection.current)setSuggestion(data);
+              }catch{setSaveError("Analysis failed. Existing details are unchanged.");}
+              finally{setAnalyzing(false);}
+            }}>{analyzing?"Checking photo…":"Send to Gemini for new suggestions"}</button>}
+          {suggestion&&<div className="flex flex-wrap gap-2 text-xs"><p>Apply individual suggestions. Other fields stay unchanged.</p>
+            {(["name","category","color","occasions",...DETAIL_FIELDS] as const).map(k=>suggestion[k]?.length?
+              <button type="button" className="rounded-lg border p-2" key={k} onClick={()=>{
+                if(k==="category") setCategory(parseCategoryFromAi(suggestion.category));
+                else if(k==="color")setSelectedColor(resolveColorFromAi(suggestion.color));
+                else if(k==="name")setName(suggestion.name);
+                else if(k==="occasions")setSelectedOccasions(suggestion.occasions);
+                else if(k==="subCategory")setSubCategory(suggestion[k]!);
+                else setDetails({...details,[k]:suggestion[k]});
+                setEvidence({...evidence,[k]:suggestion.evidence?.[k]??{confidence:"unknown",source:"inferred"}});
+              }}>Use {k} · {String(suggestion[k])} ({suggestion.evidence?.[k]?.confidence??"unknown"})</button>:null)}
+          </div>}
           {/* Danger Zone: Delete Garment */}
           <div className="pt-2 border-t border-[#EAE7E1]">
             {!showDeleteConfirm ? (

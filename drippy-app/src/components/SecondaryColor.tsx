@@ -1,4 +1,4 @@
-import { ALLOWED_COLORS } from "@/lib/colors";
+import { visionColors as ALLOWED_COLORS } from "@/lib/garment-vision";
 
 export function SecondaryColor({value, onChange}: {value?: string; onChange: (value: string) => void}) {
   return <label className="block text-xs font-medium">

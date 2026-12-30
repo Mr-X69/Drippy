@@ -10,6 +10,7 @@ import { isWearable, lookMode, savedLookDraft } from "@/lib/saved-looks";
 import { getLiveWeather, type WeatherData } from "@/lib/weather";
 import { LookDetails, lookControl } from "./LookDetails";
 import { SavedLooks } from "./SavedLooks";
+import TryOn from "./TryOn";
 import { ActivityControls } from "./ActivityControls";
 import type { Activity } from "@/lib/outfit-engine";
 
@@ -89,6 +90,7 @@ function Studio({items, look, initialAnchorId}: {items:WardrobeItem[]; look?:Out
       </> : <p>{result?.error}</p>}
       {locks.length > 0 && <button className={lookControl} onClick={()=>setLocks([])}>Unlock all pieces</button>}
     </>}
+    <TryOn ids={editing?ids:look?.itemIds??[]} missing={editing?0:missing}/>
     <p role="status">{message}</p>
   </section>;
 }
