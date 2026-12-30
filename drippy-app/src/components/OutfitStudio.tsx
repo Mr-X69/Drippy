@@ -10,11 +10,14 @@ import { isWearable, lookMode, savedLookDraft } from "@/lib/saved-looks";
 import { getLiveWeather, type WeatherData } from "@/lib/weather";
 import { LookDetails, lookControl } from "./LookDetails";
 import { SavedLooks } from "./SavedLooks";
+import { ActivityControls } from "./ActivityControls";
+import type { Activity } from "@/lib/outfit-engine";
 
 const occasions: OutfitOccasion[] = ["casual","college","smart_casual","work","formal","dinner","gym","outing"];
 
 function Studio({items, look, initialAnchorId}: {items:WardrobeItem[]; look?:Outfit; initialAnchorId:number}) {
   const [anchor,setAnchor] = useState(initialAnchorId);
+  const [activity,setActivity] = useState<Activity>({});
   const [mode,setMode] = useState<RecommendationMode>(look ? lookMode(look) ?? "everyday" : "everyday");
   const [occasion,setOccasion] = useState<OutfitOccasion>(occasions.find(value => value === look?.occasion) ?? "casual");
   const [locks,setLocks] = useState<number[]>(look?.itemIds ?? []);
@@ -28,9 +31,9 @@ function Studio({items, look, initialAnchorId}: {items:WardrobeItem[]; look?:Out
     void getLiveWeather().then(value => {if (active) setWeather(value);}).catch(() => {});
     return () => {active = false;};
   },[]);
-  const result = useMemo(() => editing ? generateDeterministicOutfit({inventory:items,occasion,mode,weather,
+  const result = useMemo(() => editing ? generateDeterministicOutfit({inventory:items,occasion,mode,weather,activity,
     requiredItemIds:[...new Set([...locks,...(anchor ? [anchor] : [])])],previousOutfits:history}) : undefined,
-    [items,occasion,mode,weather,anchor,locks,history,editing]);
+    [items,occasion,mode,weather,activity,anchor,locks,history,editing]);
   const fit = result?.outfit;
   const ids = fit?.pieces.map(piece => piece.item.id!) ?? [];
   const originals = look?.itemIds.map(id => items.find(item => item.id === id)).filter(item => item !== undefined) ?? [];
@@ -70,6 +73,7 @@ function Studio({items, look, initialAnchorId}: {items:WardrobeItem[]; look?:Out
           {items.filter(isWearable).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </div>
+      <ActivityControls value={activity} onChange={next=>{setActivity(next);setHistory([]);setMessage("");}}/>
       {fit ? <>
         <LookDetails items={fit.pieces.map(piece => piece.item)} mode={mode} occasion={occasion} explanation={fit.reasoning}
           partial={fit.missingExplanation} weather={weather ? "Current conditions · " + weather.summary : undefined}>

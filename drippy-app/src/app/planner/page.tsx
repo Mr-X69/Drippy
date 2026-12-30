@@ -40,6 +40,8 @@ import {
   type RecommendationMode,
 } from "@/lib/outfit-engine";
 import { curatePlanner, defaultOccasion, isPlanLocked, togglePlanLock } from "@/lib/weekly-planner";
+import { ActivityControls } from "@/components/ActivityControls";
+import type { Activity } from "@/lib/outfit-engine";
 import { readPlannerSnapshot, readPickerMetadata } from "@/lib/wardrobe-index";
 import { forecastOnDate, getPlannerForecast, plannerCalendar, subscribeWeatherLocation,
   type PlannerForecast } from "@/lib/weather";
@@ -112,6 +114,7 @@ export default function WeeklyPlannerPage() {
 
   // Auto-Curate state
   const [mode, setMode] = useState<RecommendationMode>("everyday");
+  const [activities,setActivities] = useState<Partial<Record<DayOfWeek,Activity>>>({});
   const [isCurating, setIsCurating] = useState(false);
   const [curateStageText, setCurateStageText] = useState<string>("");
 
@@ -359,7 +362,7 @@ export default function WeeklyPlannerPage() {
       const calendar = plannerCalendar(new Date(),timezone);
       const daily = Object.fromEntries(WEEK_DAYS.map(({day}) =>
         [day,forecastOnDate(forecast,calendar.dates[day],calendar.today)]));
-      const result = await curatePlanner(daily, day, mode);
+      const result = await curatePlanner(daily, day, mode, activities);
       setToastMessage([
         result.saved ? "Curated " + result.saved + (result.saved === 1 ? " day." : " days.") : "",
         result.protected ? "Kept locked outfits and rest days." : "",
@@ -560,6 +563,8 @@ export default function WeeklyPlannerPage() {
           <option value="creative">Creative</option>
         </select>
 
+        <ActivityControls value={activities[selectedDay] ?? {}} disabled={isCurating} day={selectedDay}
+          onChange={value=>setActivities(prev=>({...prev,[selectedDay]:value}))} />
         <section aria-label="Daily weather" className="mt-3 rounded-2xl bg-[#F0EDE6] p-3 text-xs text-[#2D3A2F]">
           <p className="font-semibold">
             {selectedDate && <time dateTime={selectedDate}>{selectedDate}</time>}

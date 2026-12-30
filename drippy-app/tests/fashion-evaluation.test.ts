@@ -82,7 +82,9 @@ it("rejects malformed votes and duplicate imports",()=>{
 });
 
 it("unblinds before computing win rates, stratified means and disagreement",()=>{
-  const id=rows[0].id;
+  // Which briefs regenerate changes when the engine recognises more colours.
+  const id=rows.find(s=>s.design==="regenerate" && s.size==="limited" &&
+    s.candidates.every(c=>c.roles.includes("footwear")))!.id;
   const result=analyse(rows,packets,[response(packets.R01,id,0,1),response(packets.R02,id,0,5),response(packets.R03,id,1,3)]);
   expect(result.agreement.disagreement).toBeCloseTo(2/3);
   expect(result.casesWithThree).toBe(1);

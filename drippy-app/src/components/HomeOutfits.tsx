@@ -8,6 +8,8 @@ import { generateDeterministicOutfit, type CuratedOutfit, type RecommendationMod
 import { dailyStorageKey, readDailySelection, restoreDailySelection, type DailySelection } from "@/lib/daily-look";
 import { isWearable, savedLookDraft } from "@/lib/saved-looks";
 import { GarmentPhoto, LookDetails, lookControl, lookReasoning } from "./LookDetails";
+import { ActivityControls } from "./ActivityControls";
+import type { Activity } from "@/lib/outfit-engine";
 
 const modeKey = "drippy_home_mode";
 const same = (a: number[], b: number[]) => a.length === b.length && a.every(id => b.includes(id));
@@ -20,11 +22,16 @@ function loadSelection(key: string) {
   catch {return undefined;}
 }
 
-function DailyLooks({date,mode,items,weather}: {
+function DailyLooks({date,mode,items,weather,activity}: {
+  activity: Activity;
   date:string; mode:RecommendationMode; items:WardrobeItem[]; weather:DailyForecast | null | undefined;
 }) {
   const key = dailyStorageKey(date,mode);
-  const [selection,setSelection] = useState<DailySelection | undefined>(() => loadSelection(key));
+  // Keep temporary activity choices separate from the normal dated outfit.
+  const custom = (activity.footwear ?? "any") !== "any" || (activity.exposure ?? "auto") !== "auto";
+  const [daily,setDaily] = useState<DailySelection | undefined>(() => loadSelection(key));
+  const [temporary,setTemporary] = useState<{activity:Activity; selection:DailySelection}>();
+  const selection = custom ? temporary?.activity === activity ? temporary.selection : undefined : daily;
   const [randomHistory,setRandomHistory] = useState<number[][]>([]);
   const [random,setRandom] = useState<CuratedOutfit>();
   const [open,setOpen] = useState(false);
@@ -33,16 +40,17 @@ function DailyLooks({date,mode,items,weather}: {
   const [skipWait,setSkipWait] = useState(false);
   const [saving,setSaving] = useState(false);
   const weatherSummary = weather ? `Forecast · ${weather.condition} · ${Math.round(weather.minTemperature)}°–${Math.round(weather.maxTemperature)}°C` : undefined;
-  const locks = useMemo(() => (selection?.locked ?? []).filter(id => items.some(item => item.id === id && isWearable(item))),
-    [items,selection]);
+  const selectedLocks = (custom ? temporary?.selection.locked : undefined) ?? daily?.locked;
+  const locks = useMemo(() => (selectedLocks ?? []).filter(id => items.some(item => item.id === id && isWearable(item))),
+    [items,selectedLocks]);
   const result = useMemo(() => {
     if (selection) {
-      const restored = restoreDailySelection(items,mode,weather ?? null,selection);
+      const restored = restoreDailySelection(items,mode,weather ?? null,selection,activity);
       if (restored) return {outfit:restored,error:undefined};
     }
     if (weather === undefined && items.length && !skipWait) return undefined;
-    return generateDeterministicOutfit({inventory:items,mode,weather,requiredItemIds:locks});
-  },[items,mode,selection,weather,locks,skipWait]);
+    return generateDeterministicOutfit({inventory:items,mode,weather,activity,requiredItemIds:locks});
+  },[items,mode,selection,weather,locks,skipWait,activity]);
   const fit = result?.outfit;
   useEffect(() => {
     if (!fit) return;
@@ -52,21 +60,23 @@ function DailyLooks({date,mode,items,weather}: {
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
-      setSelection(snapshot);
+      if (custom) {setTemporary({activity,selection:snapshot});return;}
+      setDaily(snapshot);
       try {
         window.localStorage.setItem(key,JSON.stringify(snapshot));
       } catch {setStorageError(true);}
     });
     return () => {active=false;};
-  },[fit,key,locks,selection]);
+  },[fit,key,locks,selection,activity,custom]);
   function select(value: DailySelection) {
-    setSelection(value);
+    if (custom) {setTemporary({activity,selection:value});return;}
+    setDaily(value);
     try {window.localStorage.setItem(key,JSON.stringify(value));setStorageError(false);}
     catch {setStorageError(true);}
   }
   function refresh() {
     const prior = outfitIds(fit);
-    const next = generateDeterministicOutfit({inventory:items,mode,weather,requiredItemIds:locks,replaceOutfit:prior});
+    const next = generateDeterministicOutfit({inventory:items,mode,weather,activity,requiredItemIds:locks,replaceOutfit:prior});
     if (!next.outfit) {setMessage(next.error ?? "No alternate combination was found.");return;}
     const ids = outfitIds(next.outfit);
     select({ids,locked:locks});
@@ -74,10 +84,10 @@ function DailyLooks({date,mode,items,weather}: {
   }
   const currentRandom = useMemo(() => random && restoreDailySelection(items,mode,weather ?? null,{
     ids:outfitIds(random),locked:[],
-  }),[random,items,mode,weather]);
+  },activity),[random,items,mode,weather,activity]);
   function match() {
     const exclusions = [coreIds(fit),...randomHistory].filter(ids => ids.length);
-    const result = generateDeterministicOutfit({inventory:items,mode,weather,previousOutfits:exclusions,
+    const result = generateDeterministicOutfit({inventory:items,mode,weather,activity,previousOutfits:exclusions,
       avoidRepeatCore:true,sample:Math.random()});
     if (!result.outfit) {setMessage(result.error ?? "No compatible match was found.");return;}
     const core = coreIds(result.outfit);
@@ -143,6 +153,7 @@ function HomeOutfits({items}: {items?:WardrobeItem[]}) {
   const [clock,setClock] = useState<Date>();
   const [weather,setWeather] = useState<DailyForecast | null>();
   const [mode,setMode] = useState<RecommendationMode>("everyday");
+  const [activity,setActivity] = useState<Activity>({});
   useEffect(() => {
     let active = true;
     let request = 0;
@@ -186,7 +197,8 @@ function HomeOutfits({items}: {items?:WardrobeItem[]}) {
       </select>
     </div>
     {date && <time className="block text-xs text-[#655f52]" dateTime={date}>{date}</time>}
-    {date && items ? <DailyLooks key={date + mode} date={date} mode={mode} items={items} weather={weather} /> :
+    <ActivityControls value={activity} onChange={setActivity}/>
+    {date && items ? <DailyLooks key={date + mode} date={date} mode={mode} items={items} weather={weather} activity={activity} /> :
       <p className="text-sm">Loading wardrobe…</p>}
   </section>;
 }

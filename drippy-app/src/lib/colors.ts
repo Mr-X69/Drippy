@@ -114,12 +114,34 @@ const palette = CLOTHING_COLORS.map(color => {
   return { ...color, ...hexToOklch(color.hex)!, family, neutral };
 });
 
+// Read-only approximations for imported labels. Never change the stored label,
+// the intake palette or exact custom hex coordinates.
+const shades = new Map<string,string>(Object.entries({
+  indigo:"#39447C", ivory:"#FFFFF0", maroon:"#800020", wine:"#722F37",
+  tan:"#D2B48C", grey:"#808080", "light grey":"#D3D3D3", "dark grey":"#484848",
+  teal:"#008080", "dark teal":"#00595B", "light teal":"#68C9C0",
+  blue:"#3264BC", "light blue":"#ADD8E6", "dark blue":"#132E65", "navy blue":"#1B263B",
+  orange:"#ED791C", "burnt orange":"#BF500C", purple:"#804098", "deep purple":"#51236A",
+  pink:"#E98EAC", red:"#CB303C", green:"#348658", "off white":"#FAF9F5",
+  mehendi:"#74752B", mehndi:"#74752B", kesari:"#FF9933", saffron:"#FF9933",
+  rani:"#D51A78", "rani pink":"#D51A78", "peacock blue":"#006C83", pista:"#BAD59D",
+  "golden yellow":"#EDB526",
+}));
+
+export function metallicFinish(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const key = value.trim().toLowerCase().replace(/[-_\s]+/g," ");
+  return /^(metallic )?(gold|silver|rose gold|bronze|copper|antique gold|champagne gold|golden)( tone| metallic)?$/.test(key)
+    ? key : undefined;
+}
+
 export function describeColor(value?: unknown) {
   if (typeof value !== "string") return null;
-  const key = value.trim().toLowerCase();
+  const key = value.trim().toLowerCase().replace(/[-_\s]+/g," ").replace(/\bgray\b/g,"grey");
   if (!key) return null;
   const exact = palette.find(c => c.name.toLowerCase() === key || c.hex.toLowerCase() === key);
-  const coords = exact ?? hexToOklch(key);
+  const shade = shades.get(key);
+  const coords = exact ?? hexToOklch(shade ?? key);
   if (!coords) return null;
   // Preserve original coordinates for custom hex values. Only their descriptive name is approximated.
   const distance = (c: typeof palette[number]) =>
@@ -128,5 +150,6 @@ export function describeColor(value?: unknown) {
   const tendency = coords.hue === null || coords.chroma < 0.01 ? "neutral"
     : coords.hue < 115 || coords.hue > 350 ? "warm" : "cool";
   const neutral = exact?.neutral ?? (coords.chroma < 0.025 || (nearest.neutral && coords.chroma < 0.09));
-  return { ...nearest, ...coords, neutral, hex: exact?.hex ?? key, tendency };
+  return { ...nearest, ...coords, neutral, hex: exact?.hex ?? shade ?? key, tendency,
+    name: shade ? value.trim() : nearest.name, approximate: !!shade };
 }

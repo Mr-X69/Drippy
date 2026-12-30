@@ -1,7 +1,7 @@
 import type { WardrobeItem } from "./db";
 import { generateDeterministicOutfit } from "./outfit-engine";
 import type { OutfitWeather } from "./weather";
-import type { RecommendationMode } from "./outfit-engine";
+import type { Activity, RecommendationMode } from "./outfit-engine";
 
 export interface DailySelection {
   ids: number[];
@@ -23,9 +23,9 @@ export function readDailySelection(storage: Pick<Storage,"getItem">, key: string
 }
 
 export function restoreDailySelection(inventory: WardrobeItem[], mode: RecommendationMode, weather: OutfitWeather | null,
-  selection: DailySelection) {
+  selection: DailySelection, activity?: Activity) {
   const ids = new Set(selection.ids);
   return generateDeterministicOutfit({
-    inventory:inventory.filter(piece => ids.has(piece.id!)), requiredItemIds:selection.ids, mode, weather,
+    inventory:inventory.filter(piece => ids.has(piece.id!)), requiredItemIds:selection.ids, mode, weather,activity,
   }).outfit;
 }

@@ -1,5 +1,5 @@
 import GarmentImage from "./GarmentImage";
-import { describeColor } from "@/lib/colors";
+import { describeColor, metallicFinish } from "@/lib/colors";
 import { normalizeCategoryToRole, type RecommendationMode } from "@/lib/outfit-engine";
 import { isWearable } from "@/lib/saved-looks";
 import type { WardrobeItem } from "@/lib/db";
@@ -35,13 +35,17 @@ export function LookDetails({items, missing = 0, mode, occasion, explanation, we
     <ul className={items.length === 3 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}>
       {items.map(item => {
         const color = describeColor(item.color);
+        const labels = [item.color,item.secondaryColor].map(value => {
+          const shade = describeColor(value);
+          return shade?.name ?? (metallicFinish(value) ? value + " (finish)" : undefined);
+        }).filter(Boolean);
         return <li key={item.id} className="min-w-0 space-y-1 rounded-xl bg-white p-2 text-sm">
           <GarmentPhoto item={item} />
           <p className="break-words font-medium">{item.name}</p>
           <p className="text-xs capitalize text-[#625d52]">{item.category.replaceAll("_"," ")}</p>
-          {color && <p className="flex min-w-0 items-center gap-1 break-words text-xs">
-            <span aria-hidden className="size-3 rounded-full border border-stone-300" style={{backgroundColor:color.hex}} />
-            {color.name}{describeColor(item.secondaryColor) && " / " + describeColor(item.secondaryColor)?.name}
+          {labels.length > 0 && <p className="flex min-w-0 items-center gap-1 break-words text-xs">
+            {color && <span aria-hidden className="size-3 rounded-full border border-stone-300" style={{backgroundColor:color.hex}} />}
+            {labels.join(" / ")}
           </p>}
           {!isWearable(item) && <p className="text-xs font-semibold text-[#865141]">Unavailable · In laundry</p>}
           {children?.(item)}

@@ -4,6 +4,30 @@ import { pathToFileURL } from "node:url";
 import { cases,packet } from "../scripts/fashion-evaluation/cases.mjs";
 import { page as render } from "../scripts/fashion-evaluation/build.mjs";
 import { decode,metrics } from "../scripts/fashion-evaluation/responses.mjs";
+import sharp from "sharp";
+import { approvedImage } from "../scripts/fashion-evaluation/images.mjs";
+
+test("offline cards only show images for fully illustrated pairs",async({page},info)=>{
+  const row=cases()[0],dir=info.outputDir;
+  const path=info.outputPath("images.html");
+  await sharp({create:{width:12,height:12,channels:3,background:"purple"}}).png().toFile(info.outputPath("F001-1.png"));
+  const image=await approvedImage(dir,"F001-1");
+  const images:Record<string,string>={};
+  for(const candidate of row.candidates) for(const id of candidate.ids) images[row.id+"/"+id]=image!.data;
+  const show=async()=>{
+    await writeFile(path,render(packet([row],"smoke","TEST",images).publicData));
+    await page.goto(pathToFileURL(path).href);
+  };
+  await show();
+  await expect(page.getByText("Image-assisted review")).toBeVisible();
+  for(const article of await page.locator("article").all()){
+    await expect(article.locator("img").first()).toHaveJSProperty("naturalWidth",12);
+  }
+  delete images[Object.keys(images)[0]];
+  await show();
+  await expect(page.getByText(/Metadata only/)).toBeVisible();
+  await expect(page.locator("article img")).toHaveCount(0);
+});
 
 test("offline blinded review records, exports, resumes and rejects bad imports",async({page},info)=>{
   const data=packet(cases(),"e2e","TEST").publicData;

@@ -29,18 +29,19 @@ export function inspect(s,c) {
 }
 
 function propose(s,mode,options={}) {
+  const footwear=s.rules.closed?"closed":s.rules.waterproof?"waterproof":"any";
   const result = generateDeterministicOutfit({inventory:s.inventory,weather:s.weather,occasion:s.occasion,
-    requiredItemIds:s.locks,mode,...options});
+    requiredItemIds:s.locks,activity:{footwear},mode,...options});
   if(!result.outfit) return null;
   const {pieces,isPartial,reasoning,breakdown} = result.outfit;
   const c = {mode,ids:pieces.map(p=>p.item.id),roles:pieces.map(p=>p.role),partial:isPartial,reasoning,breakdown};
   return {...c,violations:inspect(s,c)};
 }
 
-export function cases() {
+export function evaluateScenarios() {
   return scenarios.map((s,i)=>{
     const everyday = propose(s,"everyday"), creative = propose(s,"creative");
-    if (!everyday || !creative) throw Error("No primary for "+s.id);
+    if (!everyday || !creative) return {...s,design:"refused",primary:{everyday,creative},candidates:[]};
     const a = i%2 ? creative : everyday;
     let b = i%2 ? everyday : creative;
     let design = "modes";
@@ -59,9 +60,13 @@ export function cases() {
         }
       }
     }
-    if(!b || signature(a)===signature(b)) throw Error("No distinct pair for "+s.id);
+    if(!b || signature(a)===signature(b)) return {...s,design:"single",primary:{everyday,creative},candidates:[a]};
     return {...s,design,primary:{everyday,creative},candidates:[a,b]};
   });
+}
+
+export function cases() {
+  return evaluateScenarios().filter(s=>s.candidates.length===2);
 }
 
 // Availability of evidence, not a score for taste or accuracy.

@@ -74,3 +74,38 @@ test("rotates outfits, regenerates one day, and preserves manual assignments on 
   await expect(page.getByText(/kept locked outfits/i)).toBeVisible();
   expect((await slots(page)).find(s=>s.day==="Mon")?.topId).toBe(alternative);
 });
+
+test("activity restrictions apply on Home, Studio and the selected Planner day",async({page})=>{
+  await page.route("**/api.open-meteo.com/**",r=>r.abort());
+  await page.goto("/");
+  await expect(page.getByRole("heading",{name:"Today’s Outfit"})).toBeVisible();
+  await page.evaluate(()=>new Promise<void>((resolve,reject)=>{
+    localStorage.setItem("drippy_configured_location",JSON.stringify({type:"manual",name:"Test City",latitude:12,longitude:32}));
+    const req=indexedDB.open("DrippyDB");
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result,tx=db.transaction("wardrobe_items","readwrite");
+      tx.oncomplete=()=>{db.close();resolve();};
+      tx.onabort=()=>{db.close();reject(tx.error);};
+      for(const [i,name] of ["Henley","Chinos","Kolhapuri sandals","Waterproof trail boots"].entries()){
+        tx.objectStore("wardrobe_items").add({id:i+1,name,category:["tops","bottoms","shoes","shoes"][i],
+          color:"White",tags:[],season:[],imageUrl:"",favorite:false,createdAt:i});
+      }
+    };
+  }));
+  await page.reload();
+  const shoes=page.getByLabel("Footwear requirement");
+  await shoes.selectOption("walking");
+  const today=page.getByRole("region",{name:"Today’s outfit"});
+  await expect(today.getByText("Waterproof trail boots",{exact:true})).toBeVisible();
+  await shoes.selectOption("athletic");
+  await expect(today.getByText(/No compatible clean footwear/)).toBeVisible();
+  await page.goto("/style");
+  await page.getByLabel("Recommendation mode").selectOption("creative");
+  await shoes.selectOption("waterproof");
+  await expect(page.getByRole("img",{name:"Waterproof trail boots"})).toBeVisible();
+  await page.goto("/planner");
+  await shoes.selectOption("closed");
+  await page.getByRole("button",{name:"Curate Day"}).click();
+  await expect.poll(async()=> (await slots(page)).find(s=>s.day==="Mon")?.footwearId).toBe(4);
+});
